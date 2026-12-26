@@ -1,0 +1,51 @@
+---
+import { notes } from '../lib/vault.mjs';
+
+const current = Astro.url.pathname;
+const units = notes.filter((n) => n.tier === 'full');
+const tiersTop = notes.filter((n) => n.tier === 'hub');
+const tiersBottom = notes.filter((n) => ['cheat', 'high-roi', 'appendix'].includes(n.tier));
+const isActive = (url: string) => current === url;
+---
+
+<nav class="rail" id="rail-nav" aria-label="Study guide">
+  <a class="brand" href="/">
+    <span class="brand-mark">AZ-500 · SC-100</span>
+    <span class="brand-sub">Unified Study Guide</span>
+  </a>
+
+  <ul class="rail-list">
+    {tiersTop.map((n) => (
+      <li><a href={n.url} class:list={['rail-link', { active: isActive(n.url) }]}>{n.navLabel}</a></li>
+    ))}
+  </ul>
+
+  <p class="rail-heading">Units</p>
+  <ul class="rail-list">
+    {units.map((n) => (
+      <li>
+        <a href={n.url} class:list={['rail-link', { active: isActive(n.url) }]}>
+          <span class="rail-num">{String(n.unit).padStart(2, '0')}</span>
+          <span>{n.navLabel}</span>
+        </a>
+      </li>
+    ))}
+  </ul>
+
+  <p class="rail-heading">Review tiers</p>
+  <ul class="rail-list">
+    {tiersBottom.map((n) => (
+      <li><a href={n.url} class:list={['rail-link', { active: isActive(n.url) }]}>{n.navLabel}</a></li>
+    ))}
+  </ul>
+
+  <p class="rail-heading">Study tools</p>
+  <ul class="rail-list">
+    <li><a href="/dashboard/" data-noprogress class:list={['rail-link', { active: isActive('/dashboard/') }]}>Dashboard</a></li>
+    <li><a href="/review/" data-noprogress class:list={['rail-link', { active: isActive('/review/') }]}>Flashcards</a></li>
+    <li><a href="/my-notes/" data-noprogress class:list={['rail-link', { active: isActive('/my-notes/') }]}>My Notes</a></li>
+    <li><a href="/map/" data-noprogress class:list={['rail-link', { active: isActive('/map/') }]}>Concept Map</a></li>
+    <li><a href="/objectives/" data-noprogress class:list={['rail-link', { active: isActive('/objectives/') }]}>Exam Coverage</a></li>
+    <li><a href="/practice/" data-noprogress class:list={['rail-link', { active: isActive('/practice/') }]}>Practice Exam</a></li>
+  </ul>
+</nav>

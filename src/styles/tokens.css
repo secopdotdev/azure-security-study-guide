@@ -1,0 +1,65 @@
+/* Design tokens — harvested from the legacy index.html editorial system
+   (deep-azure accent, warm paper, serif masthead) and extended with a dark mode.
+   One accent, locked. WCAG AA in both modes. */
+
+:root,
+:root[data-theme='light'] {
+  --bg: #fbfaf7;
+  --surface: #ffffff;
+  --surface-2: #f6f8f6;
+  --ink: #1c1d22;
+  --ink-soft: #454853;
+  --ink-faint: #6c707b;
+  --line: #e6e3db;
+  --line-soft: #efece5;
+  --accent: #1f4e8c;
+  --accent-deep: #173c6e;
+  --accent-tint: #eaf0f8;
+  --accent-tint-2: #f3f7fc;
+  --code-bg: #f5f3ee;
+  --mark-bg: #fde6a8;
+  --mark-ink: #3b2f00;
+  --danger: #9a2436;
+  --danger-tint: #fbecee;
+
+  /* callout hues (light) */
+  --c-info: #1f4e8c;     --c-info-bg: #eaf0f8;
+  --c-note: #4a5568;     --c-note-bg: #f1f3f6;
+  --c-tip: #136b4a;      --c-tip-bg: #e6f5ee;
+  --c-warning: #7d5600;  --c-warning-bg: #fbf1dd;
+  --c-abstract: #5b3fa6; --c-abstract-bg: #f0ecfb;
+}
+
+:root[data-theme='dark'] {
+  --bg: #14161a;
+  --surface: #1b1e24;
+  --surface-2: #1f242b;
+  --ink: #e7e9ee;
+  --ink-soft: #b6bbc5;
+  --ink-faint: #8a909c;
+  --line: #2b2f37;
+  --line-soft: #232830;
+  --accent: #6aa5e6;
+  --accent-deep: #93c0f2;
+  --accent-tint: #18283d;
+  --accent-tint-2: #161f2c;
+  --code-bg: #1f242b;
+  --mark-bg: #5a4b12;
+  --mark-ink: #fde6a8;
+  --danger: #f0879a;
+  --danger-tint: #2c1a1f;
+
+  --c-info: #6aa5e6;     --c-info-bg: #18283d;
+  --c-note: #aab2c0;     --c-note-bg: #20242c;
+  --c-tip: #5fcf9e;      --c-tip-bg: #16291f;
+  --c-warning: #e6b65c;  --c-warning-bg: #2a2310;
+  --c-abstract: #b39ce8; --c-abstract-bg: #221b34;
+}
+
+:root {
+  --serif: 'Source Serif 4 Variable', ui-serif, Georgia, 'Times New Roman', serif;
+  --sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+  --measure: 72ch;
+  --rail: 300px;
+}

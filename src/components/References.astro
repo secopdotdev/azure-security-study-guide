@@ -1,0 +1,38 @@
+---
+// "Learn more — official docs" panel: curated, host-allowlisted external links
+// (src/data/references.mjs). Rendered after the reading content on unit pages
+// (per-unit links) and the appendix (exam-level global links). Static, no JS.
+import { references } from '../data/references.mjs';
+
+interface Props {
+  /** 1..8 to show that unit's links. */
+  unit?: number | null;
+  /** Show the exam-level / cross-cutting global links. */
+  global?: boolean;
+}
+const { unit = null, global = false } = Astro.props;
+
+const list = global
+  ? references.global
+  : unit != null
+    ? (references.units[String(unit)] ?? [])
+    : [];
+
+const heading = global ? 'Exam & framework references' : 'Learn more — official docs';
+---
+
+{list.length > 0 && (
+  <aside class="references" aria-label={heading}>
+    <p class="references-title">{heading}</p>
+    <ul class="references-list">
+      {list.map((ref) => (
+        <li>
+          <a href={ref.url} target="_blank" rel="noopener noreferrer">
+            <span class="references-link-title">{ref.title}</span>
+            <span class="references-source">{ref.source} ↗</span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  </aside>
+)}

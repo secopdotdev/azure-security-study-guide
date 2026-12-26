@@ -1,0 +1,32 @@
+---
+import Base from '../layouts/Base.astro';
+import { getCollection, render } from 'astro:content';
+import { notes } from '../lib/vault.mjs';
+import References from '../components/References.astro';
+import Highlighter from '../components/Highlighter.astro';
+
+export async function getStaticPaths() {
+  const entries = await getCollection('vault');
+  return notes
+    .filter((n) => n.tier !== 'hub')
+    .map((n) => {
+      const entry = entries.find((e) => e.id === n.id);
+      return { params: { path: n.url.replace(/^\/|\/$/g, '') }, props: { note: n, entry } };
+    })
+    .filter((p) => p.props.entry);
+}
+
+const { note, entry } = Astro.props;
+if (!entry) throw new Error(`Collection entry missing for ${note.id}.`);
+const { Content } = await render(entry);
+---
+
+<Base title={note.navLabel} tier={note.tier}>
+  <article class="prose" data-pagefind-body>
+    <h1 class="page-title">{note.navLabel}</h1>
+    <Content />
+    {note.unit != null && <References unit={note.unit} />}
+    {note.tier === 'appendix' && <References global />}
+  </article>
+  <Highlighter />
+</Base>

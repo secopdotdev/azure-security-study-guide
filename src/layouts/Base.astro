@@ -1,0 +1,230 @@
+---
+import '@fontsource-variable/source-serif-4';
+import '@fontsource-variable/inter';
+import '../styles/tokens.css';
+import '../styles/global.css';
+import Rail from '../components/Rail.astro';
+
+interface Props {
+  title: string;
+  tier?: string;
+  /** Page-specific meta description; falls back to the site default. */
+  description?: string;
+  /** Verbatim <title> override (e.g. the keyword-leading home page); skips the suffix. */
+  seoTitle?: string;
+}
+const { title, tier, description, seoTitle } = Astro.props;
+
+// SEO: keyword-rich default so the site surfaces for "AZ-500 study guide",
+// "SC-100 study guide", and the full certification names. Per-page descriptions
+// override via the `description` prop.
+const SITE_DESC =
+  'Free AZ-500 (Microsoft Azure Security Engineer Associate) and SC-100 (Microsoft Cybersecurity Architect Expert) study guide — exam topic coverage, flashcards with spaced repetition, a timed practice exam, and an interactive concept map.';
+const metaDescription = description ?? SITE_DESC;
+const fullTitle = seoTitle ?? `${title} — AZ-500 & SC-100 Study Guide`;
+const canonicalURL = new URL(Astro.url.pathname, Astro.site).href;
+const ogImage = new URL('/pwa-512x512.png', Astro.site).href;
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'AZ-500 & SC-100 Study Guide',
+  url: Astro.site?.href ?? 'https://example.com/',
+  description: SITE_DESC,
+  inLanguage: 'en',
+  about: [
+    { '@type': 'Thing', name: 'Microsoft Certified: Azure Security Engineer Associate (AZ-500)' },
+    { '@type': 'Thing', name: 'Microsoft Certified: Cybersecurity Architect Expert (SC-100)' },
+  ],
+};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={metaDescription} />
+    <link rel="canonical" href={canonicalURL} />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#1f4e8c" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- Open Graph / social cards -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AZ-500 & SC-100 Study Guide" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={metaDescription} />
+    <meta property="og:url" content={canonicalURL} />
+    <meta property="og:image" content={ogImage} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={metaDescription} />
+    <meta name="twitter:image" content={ogImage} />
+    <script type="application/ld+json" is:inline set:html={JSON.stringify(jsonLd)} />
+    <!-- Set theme before paint to avoid a flash. -->
+    <script is:inline>
+      (() => {
+        const t = localStorage.getItem('theme');
+        const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <div class="shell">
+      <Rail />
+      <div class="main">
+        <header class="topbar">
+          <button id="btn-hamburger" class="btn-hamburger btn-ghost" aria-label="Open navigation" aria-expanded="false" aria-controls="rail-nav">
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <line x1="2" y1="4" x2="16" y2="4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <line x1="2" y1="9" x2="16" y2="9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <line x1="2" y1="14" x2="16" y2="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+          {tier && <span class="tier-badge" data-tier={tier}>{tier}</span>}
+          <div class="topbar-actions">
+            <span id="progress-count" class="progress-count" aria-live="polite"></span>
+            <button id="mark-read" class="btn-ghost" aria-pressed="false" hidden>Mark read</button>
+            <button id="search-trigger" class="btn-ghost" aria-haspopup="dialog" aria-label="Search (Ctrl/Cmd K)">
+              <span>Search</span><kbd>⌘K</kbd>
+            </button>
+            <button id="theme-toggle" class="btn-ghost" aria-label="Toggle light/dark theme">Theme</button>
+          </div>
+        </header>
+        <main id="content" class="content">
+          <slot />
+        </main>
+        <footer class="foot">
+          <p>Self-hosted study platform · content is the immutable Obsidian vault · built static.</p>
+        </footer>
+      </div>
+    </div>
+    <div class="nav-overlay" id="nav-overlay" aria-hidden="true"></div>
+
+    <dialog id="search-dialog" class="search-dialog" aria-label="Search the study guide">
+      <div id="pf-search"></div>
+    </dialog>
+
+    <script>
+      // Offline service worker —registered from a bundled module
+      // (script-src 'self', no inline). Skipped in dev, where /sw.js isn't built.
+      if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
+
+    <script>
+      // Theme toggle (vanilla island).
+      const root = document.documentElement;
+      document.getElementById('theme-toggle')?.addEventListener('click', () => {
+        const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        localStorage.setItem('theme', next);
+      });
+
+      // Search island — lazy-load Pagefind's UI on first open (zero JS until used).
+      const dialog = document.getElementById('search-dialog') as HTMLDialogElement | null;
+      let pfReady = false;
+      function loadPagefind(): Promise<void> {
+        if (pfReady) return Promise.resolve();
+        pfReady = true;
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = '/pagefind/pagefind-ui.css';
+        document.head.appendChild(css);
+        return new Promise((resolve) => {
+          const s = document.createElement('script');
+          s.src = '/pagefind/pagefind-ui.js';
+          s.onload = () => {
+            // @ts-expect-error injected global
+            new window.PagefindUI({ element: '#pf-search', showImages: false, showSubResults: true, resetStyles: false });
+            resolve();
+          };
+          document.head.appendChild(s);
+        });
+      }
+      async function openSearch() {
+        if (!dialog) return;
+        await loadPagefind();
+        if (!dialog.open) dialog.showModal();
+        (dialog.querySelector('input') as HTMLInputElement | null)?.focus();
+      }
+      document.getElementById('search-trigger')?.addEventListener('click', openSearch);
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+      });
+      dialog?.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+    </script>
+
+    <script>
+      // Mobile nav drawer — hamburger toggles html[data-nav-open]; overlay + Esc close it.
+      const hamburger = document.getElementById('btn-hamburger') as HTMLButtonElement | null;
+      const overlay = document.getElementById('nav-overlay');
+
+      function openNav(): void {
+        document.documentElement.setAttribute('data-nav-open', '');
+        hamburger?.setAttribute('aria-expanded', 'true');
+      }
+      function closeNav(): void {
+        document.documentElement.removeAttribute('data-nav-open');
+        hamburger?.setAttribute('aria-expanded', 'false');
+      }
+      hamburger?.addEventListener('click', () => {
+        document.documentElement.hasAttribute('data-nav-open') ? closeNav() : openNav();
+      });
+      overlay?.addEventListener('click', closeNav);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.documentElement.hasAttribute('data-nav-open')) closeNav();
+      });
+    </script>
+
+    <script>
+      // Progress island — client-side read-state (Dexie/IndexedDB), per device.
+      import { isRead, setRead, readUrls } from '../lib/progress';
+
+      const here = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+      // App-surface links (e.g. Flashcards) carry data-noprogress and don't count as readable units.
+      const railLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.rail-link:not([data-noprogress])'));
+      const countEl = document.getElementById('progress-count');
+      const btn = document.getElementById('mark-read') as HTMLButtonElement | null;
+
+      async function refresh() {
+        const read = await readUrls();
+        let done = 0;
+        for (const a of railLinks) {
+          const url = new URL(a.href).pathname;
+          const isDone = read.has(url);
+          a.classList.toggle('is-read', isDone);
+          if (isDone) done++;
+        }
+        if (countEl) countEl.textContent = `${done}/${railLinks.length} read`;
+      }
+
+      async function initToggle() {
+        if (!btn || here === '/') return; // the hub isn't a "readable unit"
+        btn.hidden = false;
+        const reflect = (r: boolean) => {
+          btn.setAttribute('aria-pressed', String(r));
+          btn.textContent = r ? '✓ Read' : 'Mark read';
+          btn.classList.toggle('is-read', r);
+        };
+        reflect(await isRead(here));
+        btn.addEventListener('click', async () => {
+          const next = btn.getAttribute('aria-pressed') !== 'true';
+          await setRead(here, next);
+          reflect(next);
+          refresh();
+        });
+      }
+
+      refresh();
+      initToggle();
+    </script>
+  </body>
+</html>

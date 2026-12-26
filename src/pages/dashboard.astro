@@ -1,0 +1,302 @@
+---
+import Base from '../layouts/Base.astro';
+import objectivesData from '../generated/objectives.json';
+import { notes } from '../lib/vault.mjs';
+
+const AZ500_TOTAL: number = objectivesData.counts['AZ-500'];
+const SC100_TOTAL: number = objectivesData.counts['SC-100'];
+
+const unitNotes = notes
+  .filter((n) => n.tier === 'full' && n.unit != null)
+  .sort((a, b) => (a.unit ?? 0) - (b.unit ?? 0));
+
+// Map objective id → exam for client-side join (ObjectiveRow doesn't store exam).
+const objExamMap: Record<string, string> = {};
+for (const o of objectivesData.objectives) {
+  objExamMap[o.id] = o.exam;
+}
+
+const staticJson = JSON.stringify({
+  az500Total: AZ500_TOTAL,
+  sc100Total: SC100_TOTAL,
+  unitsTotal: unitNotes.length,
+  units: unitNotes.map((n) => ({ url: n.url, unit: n.unit, label: n.navLabel })),
+  objExam: objExamMap,
+}).replace(/</g, '\\u003c');
+
+const CIRC = 283; // 2π × r=45 ≈ 283px
+---
+
+<Base title="Dashboard">
+  <article class="prose dashboard" data-dashboard>
+    <h1 class="page-title">Study Dashboard</h1>
+
+    <script type="application/json" id="dashboard-static" is:inline set:html={staticJson} />
+
+    <section class="dash-rings" aria-label="Coverage overview">
+      <a class="dash-ring-wrap" href="/objectives/" id="ring-link-az500" aria-label="AZ-500 objective coverage">
+        <div class="dash-ring-fig">
+          <svg class="dash-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="dash-ring-bg" cx="50" cy="50" r="45" />
+            <circle class="dash-ring-arc" cx="50" cy="50" r="45"
+              stroke-dasharray={CIRC}
+              stroke-dashoffset={CIRC}
+              data-arc="az500" />
+          </svg>
+          <div class="dash-ring-center">
+            <span class="dash-ring-pct" data-pct="az500">—</span>
+            <span class="dash-ring-frac" data-frac="az500"></span>
+          </div>
+        </div>
+        <span class="dash-ring-name">AZ-500</span>
+      </a>
+
+      <a class="dash-ring-wrap" href="/objectives/" id="ring-link-sc100" aria-label="SC-100 objective coverage">
+        <div class="dash-ring-fig">
+          <svg class="dash-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="dash-ring-bg" cx="50" cy="50" r="45" />
+            <circle class="dash-ring-arc" cx="50" cy="50" r="45"
+              stroke-dasharray={CIRC}
+              stroke-dashoffset={CIRC}
+              data-arc="sc100" />
+          </svg>
+          <div class="dash-ring-center">
+            <span class="dash-ring-pct" data-pct="sc100">—</span>
+            <span class="dash-ring-frac" data-frac="sc100"></span>
+          </div>
+        </div>
+        <span class="dash-ring-name">SC-100</span>
+      </a>
+
+      <a class="dash-ring-wrap" href="/units/01/" id="ring-link-units" aria-label="Units read">
+        <div class="dash-ring-fig">
+          <svg class="dash-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="dash-ring-bg" cx="50" cy="50" r="45" />
+            <circle class="dash-ring-arc dash-ring-arc--units" cx="50" cy="50" r="45"
+              stroke-dasharray={CIRC}
+              stroke-dashoffset={CIRC}
+              data-arc="units" />
+          </svg>
+          <div class="dash-ring-center">
+            <span class="dash-ring-pct" data-pct="units">—</span>
+            <span class="dash-ring-frac" data-frac="units"></span>
+          </div>
+        </div>
+        <span class="dash-ring-name">Units Read</span>
+      </a>
+    </section>
+
+    <section class="dash-section dash-readiness-section" aria-label="Practice readiness" id="dash-readiness">
+      <h2 class="dash-section-title">Practice Readiness</h2>
+      <div id="readiness-empty" class="dash-readiness-empty">
+        No practice history yet. <a href="/practice/">Take a practice exam</a> to see your readiness score.
+      </div>
+      <div id="readiness-data" hidden>
+        <p class="dash-readiness-nudge" id="readiness-nudge"></p>
+        <div class="dash-readiness-exams" id="readiness-exams"></div>
+      </div>
+    </section>
+
+    <section class="dash-section dash-streak-section" aria-label="Study streak">
+      <h2 class="dash-section-title">Streak</h2>
+      <div class="dash-streak-header">
+        <div class="dash-streak-stat">
+          <span class="dash-streak-num" data-streak="count" aria-live="polite">—</span>
+          <span class="dash-streak-label">day streak</span>
+        </div>
+        <div class="dash-streak-stat">
+          <span class="dash-streak-num" data-streak="today" aria-live="polite">—</span>
+          <span class="dash-streak-label">reviews today</span>
+        </div>
+      </div>
+      <div class="dash-heatmap" id="streak-heatmap" role="img" aria-label="Review activity over the last 30 days"></div>
+    </section>
+
+    <section class="dash-section">
+      <h2 class="dash-section-title">Units</h2>
+      <div class="dash-unit-grid" id="unit-grid" aria-label="Unit read status"></div>
+    </section>
+
+    <section class="dash-section">
+      <h2 class="dash-section-title">Objective Breakdown</h2>
+      <p class="dash-gap-line" data-gap="AZ-500">Loading…</p>
+      <p class="dash-gap-line" data-gap="SC-100">Loading…</p>
+    </section>
+  </article>
+
+  <script>
+    import { db } from '../lib/db';
+    import { computeStreak } from '../lib/streak';
+    import { computeReadiness } from '../lib/practice';
+    import type { PracticeResultRow } from '../lib/db';
+
+    interface StaticData {
+      az500Total: number;
+      sc100Total: number;
+      unitsTotal: number;
+      units: { url: string; unit: number; label: string }[];
+      objExam: Record<string, string>;
+    }
+
+    const root = document.querySelector<HTMLElement>('[data-dashboard]');
+    const dataEl = document.getElementById('dashboard-static');
+    if (!root || !dataEl) throw new Error('Dashboard: missing mount elements');
+
+    const { az500Total, sc100Total, unitsTotal, units, objExam } =
+      JSON.parse(dataEl.textContent ?? '{}') as StaticData;
+
+    const CIRC = 283;
+
+    function pct(n: number, d: number): number {
+      return d === 0 ? 0 : Math.round((n / d) * 100);
+    }
+
+    function setRing(key: string, value: number, total: number): void {
+      const p = pct(value, total);
+      const arc = root!.querySelector<SVGCircleElement>(`[data-arc="${key}"]`);
+      if (arc) arc.style.strokeDashoffset = String(CIRC * (1 - p / 100));
+      const pctEl = root!.querySelector(`[data-pct="${key}"]`);
+      if (pctEl) pctEl.textContent = `${p}%`;
+      const fracEl = root!.querySelector(`[data-frac="${key}"]`);
+      if (fracEl) fracEl.textContent = `${value} / ${total}`;
+    }
+
+    function buildUnitGrid(readUrls: Set<string>): void {
+      const grid = document.getElementById('unit-grid');
+      if (!grid) return;
+      grid.innerHTML = units
+        .map(({ url, unit, label }) => {
+          const done = readUrls.has(url);
+          const pad = String(unit).padStart(2, '0');
+          return `<a href="${url}" class="dash-unit-sq${done ? ' is-read' : ''}" title="${label}" aria-label="Unit ${pad} — ${label}${done ? ' (read)' : ''}">${pad}</a>`;
+        })
+        .join('');
+    }
+
+    function setGap(exam: string, confident: number, learning: number, total: number): void {
+      const unknown = Math.max(0, total - confident - learning);
+      const el = root!.querySelector(`[data-gap="${exam}"]`);
+      if (!el) return;
+      el.innerHTML = `<strong>${exam}:</strong> ${unknown} unknown · ${learning} learning · <strong>${confident} confident</strong> / ${total}`;
+    }
+
+    function buildHeatmap(last30: number[]): void {
+      const map = document.getElementById('streak-heatmap');
+      if (!map) return;
+      const today = new Date();
+      map.innerHTML = last30
+        .map((count, i) => {
+          const d = new Date(today.getTime() - (29 - i) * 86_400_000);
+          const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          const intensity = count === 0 ? 'none' : count <= 2 ? 'low' : count <= 5 ? 'mid' : 'high';
+          return `<span class="dash-heat-day" data-intensity="${intensity}" title="${label}: ${count} review${count !== 1 ? 's' : ''}"></span>`;
+        })
+        .join('');
+    }
+
+    void (async () => {
+      const [progressRows, objectiveRows, reviewRows, practiceRows] = await Promise.all([
+        db.progress.toArray(),
+        db.objectives.toArray(),
+        db.reviews.toArray(),
+        db.practiceResults.toArray(),
+      ]);
+
+      const readUrls = new Set(progressRows.filter((r) => r.read).map((r) => r.url));
+      const unitsRead = units.filter(({ url }) => readUrls.has(url)).length;
+
+      let az500Conf = 0, az500Learn = 0, sc100Conf = 0, sc100Learn = 0;
+      for (const row of objectiveRows) {
+        const exam = objExam[row.id];
+        if (exam === 'AZ-500') {
+          if (row.status === 'confident') az500Conf++;
+          else if (row.status === 'learning') az500Learn++;
+        } else if (exam === 'SC-100') {
+          if (row.status === 'confident') sc100Conf++;
+          else if (row.status === 'learning') sc100Learn++;
+        }
+      }
+
+      setRing('az500', az500Conf, az500Total);
+      setRing('sc100', sc100Conf, sc100Total);
+      setRing('units', unitsRead, unitsTotal);
+
+      // Point units ring link at first unread unit, or /units/01/ if all done.
+      const firstUnread = units.find(({ url }) => !readUrls.has(url));
+      const unitsLink = document.getElementById('ring-link-units') as HTMLAnchorElement | null;
+      if (unitsLink && firstUnread) unitsLink.href = firstUnread.url;
+
+      buildUnitGrid(readUrls);
+      setGap('AZ-500', az500Conf, az500Learn, az500Total);
+      setGap('SC-100', sc100Conf, sc100Learn, sc100Total);
+
+      const { streak, todayCount, last30 } = computeStreak(reviewRows, Date.now());
+      const streakEl = root!.querySelector('[data-streak="count"]');
+      if (streakEl) streakEl.textContent = String(streak);
+      const todayEl = root!.querySelector('[data-streak="today"]');
+      if (todayEl) todayEl.textContent = String(todayCount);
+      buildHeatmap(last30);
+
+      buildReadinessWidget(practiceRows);
+    })();
+
+    function buildReadinessWidget(rows: PracticeResultRow[]): void {
+      const emptyEl  = document.getElementById('readiness-empty');
+      const dataEl   = document.getElementById('readiness-data');
+      const nudgeEl  = document.getElementById('readiness-nudge');
+      const examsEl  = document.getElementById('readiness-exams');
+      if (!emptyEl || !dataEl || !nudgeEl || !examsEl) return;
+
+      if (rows.length === 0) return; // empty state already shown
+
+      emptyEl.hidden = true;
+      dataEl.hidden = false;
+
+      const nowMs = Date.now();
+      const exams = ['AZ-500', 'SC-100'] as const;
+      let globalWeakest: { domain: string; pct: number } | null = null;
+
+      const html = exams.map(exam => {
+        const r = computeReadiness(rows, exam, nowMs);
+        if (r.totalAnswered === 0) return '';
+
+        if (r.weakestDomain && (globalWeakest === null || (r.domains[0]?.pct ?? 100) < globalWeakest.pct)) {
+          globalWeakest = { domain: r.weakestDomain, pct: r.domains[0]?.pct ?? 0 };
+        }
+
+        const overallHtml = r.overall !== null
+          ? `<span class="readiness-overall readiness-overall--ok">${r.overall}% overall</span>`
+          : `<span class="readiness-overall readiness-overall--risk">At risk — domain below 60%</span>`;
+
+        const bars = r.domains.map(d => {
+          const cls = d.pct < 60 ? 'danger' : d.pct < 80 ? 'warn' : 'ok';
+          return `<div class="dash-domain-row">
+            <span class="dash-domain-name">${d.domain}</span>
+            <div class="dash-domain-track">
+              <div class="dash-domain-fill dash-domain-fill--${cls}" style="width:${d.pct}%"></div>
+            </div>
+            <span class="dash-domain-pct">${d.pct}%</span>
+          </div>`;
+        }).join('');
+
+        return `<div class="dash-readiness-exam">
+          <p class="dash-readiness-exam-title"><strong>${exam}</strong> ${overallHtml}</p>
+          ${bars}
+        </div>`;
+      }).filter(Boolean).join('');
+
+      if (!html) {
+        emptyEl.hidden = false;
+        dataEl.hidden = true;
+        return;
+      }
+
+      examsEl.innerHTML = html;
+      // TypeScript loses narrowing for `let` mutated inside a closure; cast to break the inference.
+      const finalWeakest = globalWeakest as { domain: string; pct: number } | null;
+      if (finalWeakest !== null) {
+        nudgeEl.innerHTML = `Focus next: <strong>${finalWeakest.domain}</strong> — ${finalWeakest.pct}%`;
+      }
+    }
+  </script>
+</Base>

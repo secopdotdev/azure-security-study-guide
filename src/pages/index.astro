@@ -1,0 +1,15 @@
+---
+import Base from '../layouts/Base.astro';
+import { getEntry, render } from 'astro:content';
+import { notes } from '../lib/vault.mjs';
+
+const hub = notes.find((n) => n.tier === 'hub');
+if (!hub) throw new Error('Hub note (00-Strategy-and-Map) not found in the vault.');
+const entry = await getEntry('vault', hub.id);
+if (!entry) throw new Error(`Collection entry missing for hub id ${hub.id}.`);
+const { Content } = await render(entry);
+---
+
+<Base title={hub.navLabel} tier="hub" seoTitle="AZ-500 & SC-100 Study Guide — Free Exam Prep, Flashcards & Practice Exam">
+  <article class="prose"><Content /></article>
+</Base>

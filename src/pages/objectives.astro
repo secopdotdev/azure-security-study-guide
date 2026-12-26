@@ -1,0 +1,159 @@
+---
+import Base from '../layouts/Base.astro';
+import objectivesData from '../generated/objectives.json';
+import { notes } from '../lib/vault.mjs';
+
+// Exam objective coverage — the appendix's authored AZ-500/SC-100
+// objective map (built read-only by objectives-extract.mjs), turned into a
+// self-assessment checklist. The objective text is authored content; only the
+// learner's per-objective confidence rating is client-side (IndexedDB). No exam
+// questions are generated — this is honest coverage tracking, not a quiz bank.
+const objectives = objectivesData.objectives ?? [];
+const ratingJson = JSON.stringify(
+  objectives.map((o) => ({ id: o.id, exam: o.exam, unit: o.unit })),
+).replace(/</g, '\\u003c');
+
+const EXAMS = [
+  { key: 'AZ-500', name: 'Azure Security Engineer (operate the control)' },
+  { key: 'SC-100', name: 'Cybersecurity Architect (design & evaluate)' },
+];
+const unitLabel = new Map(notes.filter((n) => n.tier === 'full').map((n) => [n.unit, n.navLabel]));
+
+function grouped(exam: string) {
+  const forExam = objectives.filter((o) => o.exam === exam);
+  const units = [...new Set(forExam.map((o) => o.unit))].sort((a, b) => a - b);
+  return units.map((u) => ({ unit: u, label: unitLabel.get(u) ?? `Unit ${u}`, items: forExam.filter((o) => o.unit === u) }));
+}
+---
+
+<Base title="Exam Coverage">
+  <article class="prose objectives" data-objectives>
+    <h1 class="page-title">Exam Coverage</h1>
+    <p class="obj-lead">
+      AZ-500 and SC-100 topics, mapped to their units by the appendix. Rate your own confidence on each —
+      it's stored on this device. The topic titles are our own summaries; for the official objective list see
+      Microsoft's study guides for
+      <a href="https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/az-500">AZ-500</a> and
+      <a href="https://learn.microsoft.com/en-us/credentials/certifications/resources/study-guides/sc-100">SC-100</a>.
+      This site is not affiliated with or endorsed by Microsoft.
+    </p>
+
+    <script type="application/json" id="objective-data" is:inline set:html={ratingJson} />
+
+    <div class="obj-toolbar">
+      {EXAMS.map((e) => (
+        <div class="obj-summary" data-exam-summary={e.key}>
+          <span class="obj-summary-exam">{e.key}</span>
+          <span class="obj-bar"><span class="obj-bar-fill" data-bar={e.key}></span></span>
+          <span class="obj-summary-num" data-num={e.key}>—</span>
+        </div>
+      ))}
+      <label class="obj-filter"><input type="checkbox" id="obj-hide-confident" /> Hide confident</label>
+    </div>
+
+    {EXAMS.map((e) => (
+      <section class="obj-exam" data-exam-section={e.key}>
+        <h2 class="obj-exam-title">{e.key} — {e.name}</h2>
+        {grouped(e.key).map((g) => (
+          <section class="obj-unit">
+            <h3 class="obj-unit-title">
+              <a href={`/units/${String(g.unit).padStart(2, '0')}/`}>{g.label}</a>
+              <span class="obj-unit-num" data-unit-num={`${e.key}:${g.unit}`}></span>
+            </h3>
+            <ul class="obj-list">
+              {g.items.map((o) => (
+                <li class="obj-item" data-id={o.id} data-exam={o.exam} data-unit={o.unit}>
+                  <p class="obj-text">{o.text}</p>
+                  <div class="obj-rate" role="radiogroup" aria-label={`Confidence: ${o.text}`}>
+                    <button type="button" class="obj-btn" data-status="unknown" aria-checked="true" role="radio">Unknown</button>
+                    <button type="button" class="obj-btn" data-status="learning" aria-checked="false" role="radio">Learning</button>
+                    <button type="button" class="obj-btn" data-status="confident" aria-checked="false" role="radio">Confident</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </section>
+    ))}
+  </article>
+
+  <script>
+    import { db, type ObjectiveStatus, type ObjectiveRow } from '../lib/db';
+
+    interface Def { id: string; exam: string; unit: number }
+    const root = document.querySelector<HTMLElement>('[data-objectives]');
+    const dataEl = document.getElementById('objective-data');
+
+    if (root && dataEl) {
+      const defs = JSON.parse(dataEl.textContent || '[]') as Def[];
+      const status = new Map<string, ObjectiveStatus>(defs.map((d) => [d.id, 'unknown']));
+
+      // Reflect a single item's buttons.
+      function paint(id: string): void {
+        const li = root!.querySelector<HTMLElement>(`.obj-item[data-id="${id}"]`);
+        if (!li) return;
+        const s = status.get(id) ?? 'unknown';
+        li.dataset.status = s;
+        for (const b of Array.from(li.querySelectorAll<HTMLButtonElement>('.obj-btn'))) {
+          b.setAttribute('aria-checked', String(b.dataset.status === s));
+        }
+      }
+
+      function pct(n: number, d: number): number {
+        return d === 0 ? 0 : Math.round((n / d) * 100);
+      }
+
+      // Recompute exam + unit coverage from the in-memory status map.
+      function refreshCounts(): void {
+        for (const exam of ['AZ-500', 'SC-100']) {
+          const forExam = defs.filter((d) => d.exam === exam);
+          const conf = forExam.filter((d) => status.get(d.id) === 'confident').length;
+          const learn = forExam.filter((d) => status.get(d.id) === 'learning').length;
+          const total = forExam.length;
+          const num = root!.querySelector(`[data-num="${exam}"]`);
+          if (num) num.textContent = `${conf}/${total} confident${learn ? ` · ${learn} learning` : ''}`;
+          const bar = root!.querySelector<HTMLElement>(`[data-bar="${exam}"]`);
+          if (bar) bar.style.width = `${pct(conf + learn * 0.5, total)}%`;
+
+          for (const unit of [...new Set(forExam.map((d) => d.unit))]) {
+            const u = forExam.filter((d) => d.unit === unit);
+            const uc = u.filter((d) => status.get(d.id) === 'confident').length;
+            const span = root!.querySelector(`[data-unit-num="${exam}:${unit}"]`);
+            if (span) span.textContent = `${uc}/${u.length}`;
+          }
+        }
+      }
+
+      async function setStatus(id: string, s: ObjectiveStatus, unit: number): Promise<void> {
+        status.set(id, s);
+        const row: ObjectiveRow = { id, status: s, unit, updatedAt: Date.now() };
+        await db.objectives.put(row);
+        paint(id);
+        refreshCounts();
+      }
+
+      // Wire each item's radio group.
+      for (const li of Array.from(root.querySelectorAll<HTMLElement>('.obj-item'))) {
+        const id = li.dataset.id!;
+        const unit = Number(li.dataset.unit);
+        for (const b of Array.from(li.querySelectorAll<HTMLButtonElement>('.obj-btn'))) {
+          b.addEventListener('click', () => void setStatus(id, b.dataset.status as ObjectiveStatus, unit));
+        }
+      }
+
+      // Filter: hide confident objectives to focus on what's left.
+      document.getElementById('obj-hide-confident')?.addEventListener('change', (e) => {
+        root!.classList.toggle('hide-confident', (e.target as HTMLInputElement).checked);
+      });
+
+      // Load saved ratings, then reflect everything.
+      void (async () => {
+        const rows = await db.objectives.toArray();
+        for (const r of rows) if (status.has(r.id)) status.set(r.id, r.status);
+        for (const d of defs) paint(d.id);
+        refreshCounts();
+      })();
+    }
+  </script>
+</Base>

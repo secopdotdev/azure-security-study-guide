@@ -1,0 +1,25 @@
+# build output
+dist/
+.astro/
+.astro-link-report.json
+
+# build-derived (regenerated from the vault by card-extract on check/dev/build)
+src/generated/
+
+# deps
+node_modules/
+
+# test artifacts
+test-results/
+playwright-report/
+coverage/
+
+# os / editor
+.DS_Store
+Thumbs.db
+
+# obsidian local workspace state (keep the notes, ignore the app/cache)
+obsidian/.obsidian/
+
+
+.playwright-mcp/

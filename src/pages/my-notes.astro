@@ -1,0 +1,126 @@
+---
+import Base from '../layouts/Base.astro';
+
+// My Notes — a client-side aggregation of every highlight + note the
+// reader has made, grouped by page. Pure island: all data is read from IndexedDB
+// at runtime (nothing is built from the vault here). Includes a JSON export/import
+// escape hatch, since learner state is per-device by design.
+---
+
+<Base title="My Notes">
+  <article class="prose my-notes">
+    <h1 class="page-title">My Notes</h1>
+    <p class="my-notes-lead">Everything you've highlighted and annotated, across all units — stored on this device only.</p>
+
+    <div class="my-notes-bar">
+      <button type="button" id="mn-export" class="btn-ghost">Export JSON</button>
+      <label class="btn-ghost mn-import-label">
+        Import JSON
+        <input type="file" id="mn-import" accept="application/json" hidden />
+      </label>
+      <span id="mn-count" class="my-notes-count" aria-live="polite"></span>
+    </div>
+
+    <p id="mn-empty" class="my-notes-empty" hidden>
+      No notes yet. On any unit or tier page, select text to highlight it — and add a note while you read.
+    </p>
+
+    <div id="mn-list" class="my-notes-list"></div>
+  </article>
+
+  <script>
+    import { db, type NoteRow } from '../lib/db';
+    import { normalizeColor } from '../lib/highlights';
+
+    const listEl = document.getElementById('mn-list')!;
+    const emptyEl = document.getElementById('mn-empty')!;
+    const countEl = document.getElementById('mn-count')!;
+
+    function esc(s: string): string {
+      return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+    }
+
+    async function render(): Promise<void> {
+      const rows = await db.notes.orderBy('updatedAt').reverse().toArray();
+      countEl.textContent = rows.length === 0 ? '' : `${rows.length} highlight${rows.length === 1 ? '' : 's'}`;
+      emptyEl.hidden = rows.length !== 0;
+      listEl.innerHTML = '';
+
+      // Group by page, preserving most-recent-first order of first appearance.
+      const groups = new Map<string, { label: string; rows: NoteRow[] }>();
+      for (const r of rows) {
+        const g = groups.get(r.noteSlug) ?? { label: r.noteLabel || r.noteSlug, rows: [] };
+        g.rows.push(r);
+        groups.set(r.noteSlug, g);
+      }
+
+      for (const [slug, g] of groups) {
+        const section = document.createElement('section');
+        section.className = 'mn-group';
+        const items = g.rows
+          .map((r) => {
+            const color = normalizeColor(r.color);
+            const noteHtml = r.note
+              ? `<p class="mn-note">${esc(r.note)}</p>`
+              : '';
+            return `
+              <li class="mn-item" data-id="${r.id}">
+                <span class="mn-swatch" data-color="${color}" aria-hidden="true"></span>
+                <div class="mn-item-body">
+                  <blockquote class="mn-quote">${esc(r.exact)}</blockquote>
+                  ${noteHtml}
+                </div>
+                <button type="button" class="mn-del" data-id="${r.id}" aria-label="Delete this highlight">Delete</button>
+              </li>`;
+          })
+          .join('');
+        section.innerHTML = `
+          <h2 class="mn-group-title"><a href="${esc(slug)}">${esc(g.label)}</a></h2>
+          <ul class="mn-items">${items}</ul>`;
+        listEl.appendChild(section);
+      }
+
+      for (const btn of Array.from(listEl.querySelectorAll<HTMLButtonElement>('.mn-del'))) {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.id;
+          if (id) {
+            await db.notes.delete(id);
+            void render();
+          }
+        });
+      }
+    }
+
+    // Export: download all notes as JSON (per-device escape hatch).
+    document.getElementById('mn-export')?.addEventListener('click', async () => {
+      const rows = await db.notes.toArray();
+      const blob = new Blob([JSON.stringify({ kind: 'az500-study-notes', version: 1, notes: rows }, null, 2)], {
+        type: 'application/json',
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'az500-study-notes.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    // Import: merge notes from a previously exported file (bulkPut = upsert).
+    document.getElementById('mn-import')?.addEventListener('change', async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text()) as { notes?: NoteRow[] };
+        const incoming = Array.isArray(parsed.notes) ? parsed.notes : [];
+        const clean = incoming.filter(
+          (r) => r && typeof r.id === 'string' && typeof r.exact === 'string' && typeof r.noteSlug === 'string',
+        );
+        if (clean.length) await db.notes.bulkPut(clean);
+        void render();
+      } catch {
+        countEl.textContent = 'Import failed — not a valid notes file.';
+      }
+    });
+
+    void render();
+  </script>
+</Base>

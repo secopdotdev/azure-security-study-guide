@@ -1,0 +1,66 @@
+{
+  "name": "az500-sc100-studyguide",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "node src/scripts/card-extract.mjs && node src/scripts/graph-extract.mjs && node src/scripts/objectives-extract.mjs && astro dev",
+    "check": "node src/scripts/card-extract.mjs && node src/scripts/graph-extract.mjs && node src/scripts/objectives-extract.mjs && astro check",
+    "build:site": "astro build",
+    "build:search": "pagefind --site dist",
+    "audit:links": "node src/scripts/link-audit.mjs",
+    "audit:refs": "node src/scripts/references-audit.mjs",
+    "cards": "node src/scripts/card-extract.mjs",
+    "graph": "node src/scripts/graph-extract.mjs",
+    "objectives": "node src/scripts/objectives-extract.mjs",
+    "icons": "node scripts/gen-icons.mjs",
+    "sw": "node scripts/gen-sw.mjs",
+    "build": "node src/scripts/link-audit.mjs && node src/scripts/references-audit.mjs --strict && node src/scripts/card-extract.mjs && node src/scripts/graph-extract.mjs && node src/scripts/objectives-extract.mjs --strict && astro build && pagefind --site dist && node scripts/gen-sw.mjs",
+    "preview": "astro preview",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "^7.2.2",
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/source-serif-4": "^5.2.5",
+    "astro": "^7.2.0",
+    "cytoscape": "^3.34.0",
+    "dexie": "^4.0.11",
+    "ts-fsrs": "^5.4.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.9",
+    "@astrojs/sitemap": "^3.7.3",
+    "@axe-core/playwright": "^4.10.1",
+    "@playwright/test": "1.60.0",
+    "@types/node": "^25.9.2",
+    "fake-indexeddb": "^6.2.5",
+    "github-slugger": "^2.0.0",
+    "gray-matter": "^4.0.3",
+    "pagefind": "^1.3.0",
+    "sharp": "^0.35.1",
+    "typescript": "5.9.2",
+    "unist-util-visit": "^5.0.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "yaml": "^2.8.3",
+    "esbuild": "^0.28.1",
+    "fast-uri": "^3.1.5",
+    "postcss": "^8.5.18",
+    "svgo": "^4.0.2",
+    "sharp": "^0.35.1",
+    "astro": {
+      "js-yaml": "^4.3.0"
+    },
+    "gray-matter": {
+      "js-yaml": "^3.15.2"
+    }
+  }
+}

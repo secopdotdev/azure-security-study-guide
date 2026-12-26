@@ -1,0 +1,98 @@
+[
+  {
+    "id": "sc100-q001",
+    "exam": "SC-100",
+    "domain": "SecOps, identity and compliance",
+    "difficulty": 2,
+    "stem": "A company needs to delegate Azure role assignment permissions to department security leads. The delegates must only be able to grant a defined subset of roles and cannot grant themselves Owner or broader administrative access. Which Azure built-in role minimizes blast radius for this delegation pattern?",
+    "choices": {
+      "A": "Owner — grants full resource control plus role assignment rights.",
+      "B": "Role Based Access Control Administrator — allows role assignment but can be constrained so delegates may only hand out specific roles.",
+      "C": "User Access Administrator — allows full role management without resource operation restrictions.",
+      "D": "Privileged Role Administrator — manages Entra ID roles and can also delegate Azure RBAC roles."
+    },
+    "answer": "B",
+    "explanation": "The Role Based Access Control Administrator role is specifically designed for least-privilege role delegation. Unlike Owner, it can be scoped so a delegate may only hand out a defined set of roles, preventing privilege escalation. User Access Administrator provides less constrained role management. Privileged Role Administrator manages Entra directory roles, not Azure RBAC resource roles.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "sc100-q002",
+    "exam": "SC-100",
+    "domain": "SecOps, identity and compliance",
+    "difficulty": 1,
+    "stem": "An enterprise's CISO is evaluating hybrid identity authentication methods. The requirements are: (1) authentication must survive an on-premises Active Directory outage, and (2) the solution must enable automatic detection of leaked credentials. Which authentication method satisfies both requirements?",
+    "choices": {
+      "A": "Password Hash Synchronization (PHS) — cloud-resilient, enables leaked credential detection via Entra ID Protection.",
+      "B": "Pass-Through Authentication (PTA) — on-premises validation, supports Entra ID Protection leaked credential signals.",
+      "C": "Active Directory Federation Services (AD FS) — STS-based, supports advanced claim rules for security monitoring.",
+      "D": "Entra Certificate-Based Authentication — PKI-based, eliminates password exposure entirely."
+    },
+    "answer": "A",
+    "explanation": "Password Hash Synchronization is the default recommended method because it synchronizes a hash of the on-premises password hash to the cloud, allowing Entra to authenticate users even during an on-premises outage. It also enables leaked credential detection since Microsoft can cross-reference the hashes against its breach database. PTA requires on-premises agents for every authentication and fails during outages. AD FS carries the largest attack surface and Microsoft actively steers customers away from it.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "sc100-q003",
+    "exam": "SC-100",
+    "domain": "SecOps, identity and compliance",
+    "difficulty": 2,
+    "stem": "A Managed Security Service Provider (MSSP) manages Sentinel workspaces for 15 customer tenants. The architecture team needs a single investigation console for cross-tenant incident triage and advanced hunting, without requiring customers to grant Azure Lighthouse delegated access to their full subscriptions. Which deployment model enables this?",
+    "choices": {
+      "A": "Deploy separate Sentinel workspaces in a central MSSP tenant and use Log Analytics workspace replication.",
+      "B": "Use the Microsoft Defender portal with one primary and multiple secondary Sentinel workspaces per customer tenant, enabling cross-tenant triage.",
+      "C": "Configure Defender XDR data connectors in each tenant and aggregate via Logic App playbooks to a central workspace.",
+      "D": "Use Azure Monitor cross-workspace queries across all customer Log Analytics workspaces."
+    },
+    "answer": "B",
+    "explanation": "The Microsoft Defender portal supports multitenant operation: you connect one primary Sentinel workspace and multiple secondary workspaces per tenant. This enables cross-tenant incident triage and advanced hunting in a single pane of glass, which is the recommended MSSP and Lighthouse design. The primary/secondary workspace model in the Defender portal is the current-state architecture for MSSP operations.",
+    "refs": ["/units/06/"]
+  },
+  {
+    "id": "sc100-q004",
+    "exam": "SC-100",
+    "domain": "SecOps, identity and compliance",
+    "difficulty": 2,
+    "stem": "A large enterprise runs both Microsoft Sentinel (in the Azure portal) and Defender XDR. The security architect needs Defender XDR incidents and advanced hunting events to flow into Sentinel with bi-directional status synchronization on owner, status, and closing reason, while Sentinel remains the authoritative investigation workspace. Which integration model achieves this?",
+    "choices": {
+      "A": "Onboard Sentinel to the Microsoft Defender portal (unified model) — incident creation is owned by the Defender portal.",
+      "B": "Use the Defender XDR data connector in Sentinel — streams all Defender XDR incidents and advanced hunting events into Sentinel with bi-directional synchronization.",
+      "C": "Use Logic App playbooks to pull incidents from Defender XDR via Microsoft Graph Security API and push status updates back.",
+      "D": "Export Defender XDR alerts to Event Hub and ingest via a custom Logs Ingestion API connector."
+    },
+    "answer": "B",
+    "explanation": "The Defender XDR data connector in Sentinel (the Azure-portal integration model) streams all Defender XDR incidents and advanced-hunting events into Sentinel and keeps incidents bi-directionally synchronized on status, owner, and closing reason, with in-context deep links between the parallel incidents. This preserves Sentinel as the authoritative workspace. In contrast, the unified portal model transfers incident-creation ownership to the Defender portal.",
+    "refs": ["/units/06/"]
+  },
+  {
+    "id": "sc100-q005",
+    "exam": "SC-100",
+    "domain": "SecOps, identity and compliance",
+    "difficulty": 1,
+    "stem": "An SC-100 architecture review identifies that a financial services company uses Active Directory Federation Services (AD FS) for all Microsoft cloud authentication. The company is planning a cloud security modernization. What recommendation aligns with current Microsoft guidance?",
+    "choices": {
+      "A": "Retain AD FS — it provides the most granular claim-based access control for cloud resources.",
+      "B": "Extend AD FS with a Web Application Proxy for improved resilience.",
+      "C": "Migrate from AD FS to cloud authentication (PHS or PTA); AD FS has the largest attack surface and Microsoft actively steers customers away from it.",
+      "D": "Replace AD FS with a third-party STS to reduce Microsoft dependency."
+    },
+    "answer": "C",
+    "explanation": "Active Directory Federation Services is the most complex hybrid authentication option with the largest attack surface among the three hybrid auth methods (PHS, PTA, AD FS). Microsoft actively steers customers away from AD FS toward cloud-managed authentication. The AD FS-to-Entra migration is an explicitly SC-100-relevant modernization play. Password Hash Synchronization is the default recommended destination for most organizations.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "sc100-q006",
+    "exam": "SC-100",
+    "domain": "Best-practice alignment",
+    "difficulty": 3,
+    "stem": "An enterprise telemetry architecture routes 50,000 log events per minute from a network security appliance through a single Data Collection Rule (DCR) to a Log Analytics workspace backing Microsoft Sentinel. During an architecture review, this is flagged as a design risk. What is the correct architectural mitigation?",
+    "choices": {
+      "A": "Distribute the traffic across multiple DCRs so each DCR stays below approximately 12,000 ingestion requests per minute.",
+      "B": "Upgrade the Log Analytics workspace pricing tier to increase the ingest quota.",
+      "C": "Enable DCR replication to the paired Azure region to absorb overflow traffic.",
+      "D": "Add a transformation KQL query to the DCR to drop low-severity events before storage."
+    },
+    "answer": "A",
+    "explanation": "A DCR has a service limit of approximately 12,000 ingestion requests per minute. Routing 50,000 events per minute through a single DCR far exceeds this limit and introduces throttling risk. The architectural mitigation is to distribute the high-volume source across multiple DCRs, each handling a partition of the traffic below the throttle boundary. DCR replication provides regional redundancy, not throughput expansion.",
+    "refs": ["/units/06/"]
+  }
+]

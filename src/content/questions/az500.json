@@ -1,0 +1,114 @@
+[
+  {
+    "id": "az500-q001",
+    "exam": "AZ-500",
+    "domain": "Identity",
+    "difficulty": 2,
+    "stem": "A security administrator notices that a user's role definition on a storage account lists Microsoft.Storage/storageAccounts/read in its NotActions. However, the same user holds a second role assignment on the same scope that explicitly grants Microsoft.Storage/storageAccounts/read in its Actions. What is the user's effective permission on that action?",
+    "choices": {
+      "A": "Allowed — RBAC is additive across assignments; the second assignment grants the action regardless of the first definition's NotActions.",
+      "B": "Denied — NotActions in any role definition create a permanent deny for that principal.",
+      "C": "Denied — the most restrictive assignment wins when assignments conflict.",
+      "D": "Allowed — only Azure deny assignments can block access, and NotActions are automatically converted to deny assignments."
+    },
+    "answer": "A",
+    "explanation": "NotActions and NotDataActions only subtract from a wildcard within the single definition that declares them. They are not deny rules. Because RBAC is additive across all assignments for a principal, the second role assignment grants the action independently. True deny requires an Azure deny assignment (created by Blueprints or managed apps), which overrides all allow assignments.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "az500-q002",
+    "exam": "AZ-500",
+    "domain": "Identity",
+    "difficulty": 1,
+    "stem": "A developer holds the Contributor role on a resource group. They attempt to grant a colleague the Reader role on the same resource group. What is the outcome?",
+    "choices": {
+      "A": "Succeeds — Contributor includes all resource management operations, including role assignments.",
+      "B": "Fails — Contributor does not include the right to manage role assignments.",
+      "C": "Succeeds — inherited permissions from a parent scope allow role assignment delegation.",
+      "D": "Fails — only the Global Administrator can grant roles at resource group scope."
+    },
+    "answer": "B",
+    "explanation": "The Contributor role grants full access to manage Azure resources but explicitly excludes the right to grant access. Role assignments require Owner, User Access Administrator, or Role Based Access Control Administrator on the scope. Contributor cannot perform role assignment operations.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "az500-q003",
+    "exam": "AZ-500",
+    "domain": "Identity",
+    "difficulty": 1,
+    "stem": "An organization's on-premises Active Directory Domain Services environment goes offline due to a network failure. Users are still successfully authenticating to Microsoft 365 and Azure. Which hybrid identity authentication method is most likely configured?",
+    "choices": {
+      "A": "Active Directory Federation Services (AD FS) with token replay protection enabled.",
+      "B": "Pass-Through Authentication (PTA) with multiple authentication agents.",
+      "C": "Password Hash Synchronization (PHS) with seamless SSO.",
+      "D": "Entra Certificate-Based Authentication with on-premises PKI."
+    },
+    "answer": "C",
+    "explanation": "Password Hash Synchronization is the most resilient hybrid authentication method because authentication occurs in the cloud against the synchronized password hash. An on-premises outage does not affect user sign-ins. PTA routes each authentication to on-premises agents and fails when they are unreachable. AD FS is even more dependent on on-premises infrastructure.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "az500-q004",
+    "exam": "AZ-500",
+    "domain": "Identity",
+    "difficulty": 2,
+    "stem": "A security team needs to ensure that when a user has two conflicting RBAC role assignments on a resource — one grants an action and one blocks it via NotActions — the net result is an explicit Deny. How can this be achieved?",
+    "choices": {
+      "A": "Assign the user a role with NotActions for the action and remove all other role assignments.",
+      "B": "Create an Azure deny assignment targeting the user and the specific action via Azure Blueprints or managed applications.",
+      "C": "Set the user's account to 'blocked for sign-in' in Entra ID.",
+      "D": "Use a Conditional Access policy to block the specific resource action."
+    },
+    "answer": "B",
+    "explanation": "NotActions do not create deny rules — they only subtract from a wildcard within one role definition, and any second assignment granting the same action overrides the subtraction. True explicit deny requires an Azure deny assignment, which are created by Azure Blueprints or managed application deployments. Deny assignments override all allow assignments regardless of scope.",
+    "refs": ["/units/01/"]
+  },
+  {
+    "id": "az500-q005",
+    "exam": "AZ-500",
+    "domain": "Security operations",
+    "difficulty": 1,
+    "stem": "An organization's security team is planning their Sentinel workspace strategy for 2027. A colleague states that the Azure portal Sentinel experience will be available indefinitely. What is the correct current guidance?",
+    "choices": {
+      "A": "Correct — both the Azure portal and Defender portal will continue to support Sentinel indefinitely.",
+      "B": "Incorrect — after March 31, 2027, Sentinel is no longer supported in the Azure portal and exists only in the Microsoft Defender portal.",
+      "C": "Incorrect — Sentinel moves exclusively to the Defender portal on July 1, 2025.",
+      "D": "Correct — Microsoft reversed the portal migration decision in 2025."
+    },
+    "answer": "B",
+    "explanation": "After March 31, 2027, Microsoft Sentinel is no longer supported in the Azure portal; customers are redirected to the Microsoft Defender portal. Note: the retirement date was extended from the originally announced July 2026 date to March 31, 2027. New customers who onboard their first Sentinel workspace after July 1, 2025, are automatically onboarded to the Defender portal.",
+    "refs": ["/units/06/"]
+  },
+  {
+    "id": "az500-q006",
+    "exam": "AZ-500",
+    "domain": "Security operations",
+    "difficulty": 2,
+    "stem": "An application uses the Microsoft Sentinel Logs Ingestion API to push custom telemetry from an on-premises system. The service principal used by the application returns HTTP 403 on every call despite holding Contributor on the Log Analytics workspace resource group. What specific permission is missing?",
+    "choices": {
+      "A": "Monitoring Metrics Publisher role on the Data Collection Rule (DCR) that defines the ingestion target.",
+      "B": "Log Analytics Contributor role on the Log Analytics workspace.",
+      "C": "Microsoft Sentinel Contributor role on the Sentinel workspace.",
+      "D": "Storage Blob Data Contributor on the workspace's backing storage account."
+    },
+    "answer": "A",
+    "explanation": "The Logs Ingestion API authenticates the caller against the DCR, not the workspace. The service principal must be granted the Monitoring Metrics Publisher role on the specific DCR via its Access Control (IAM) blade. Workspace-level or resource group roles are insufficient for API-based custom log ingestion.",
+    "refs": ["/units/06/"]
+  },
+  {
+    "id": "az500-q007",
+    "exam": "AZ-500",
+    "domain": "Security operations",
+    "difficulty": 2,
+    "stem": "A single Data Collection Rule (DCR) is configured to receive telemetry from a high-volume network appliance that generates 18,000 log events per minute. Logs are inconsistently dropping. What is the root cause and remediation?",
+    "choices": {
+      "A": "The Log Analytics workspace is throttling ingest; increase the workspace pricing tier.",
+      "B": "The DCR is being throttled at its service limit of approximately 12,000 ingestion requests per minute; split the source across two or more DCRs.",
+      "C": "The Azure Monitor Agent version is outdated; update the agent on the log forwarder.",
+      "D": "The DCR transformation KQL query is too complex; simplify it to reduce processing time."
+    },
+    "answer": "B",
+    "explanation": "A DCR is subject to a service limit of approximately 12,000 ingestion requests per minute. Sending 18,000 events per minute through a single DCR exceeds this limit and causes throttling. The recommended mitigation is to split high-volume sources across multiple DCRs so each remains under the limit.",
+    "refs": ["/units/06/"]
+  }
+]

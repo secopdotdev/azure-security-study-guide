@@ -1,0 +1,546 @@
+---
+import Base from '../layouts/Base.astro';
+import az500Questions from '../content/questions/az500.json';
+import sc100Questions from '../content/questions/sc100.json';
+
+const allQuestions = [...az500Questions, ...sc100Questions];
+const questionsJson = JSON.stringify(allQuestions).replace(/</g, '\\u003c');
+---
+
+<Base title="Practice">
+  <article class="prose practice" data-practice>
+    <h1 class="page-title">Practice Exam</h1>
+
+    <script type="application/json" id="practice-q-data" is:inline set:html={questionsJson} />
+
+    <!-- ── Controls screen ── -->
+    <div class="practice-controls" id="practice-controls">
+      <div class="practice-mode-tabs" role="tablist" aria-label="Practice mode">
+        <button class="practice-tab is-active" data-mode="study" role="tab" aria-selected="true">Study</button>
+        <button class="practice-tab" data-mode="timed" role="tab" aria-selected="false">Timed</button>
+        <button class="practice-tab" data-mode="weak" role="tab" aria-selected="false">Weak Area</button>
+      </div>
+
+      <div class="practice-mode-desc" id="practice-mode-desc" aria-live="polite">
+        Immediate feedback after each question. Best for first-pass learning.
+      </div>
+
+      <label class="practice-exam-label" for="practice-exam-filter">Exam</label>
+      <select class="practice-exam-select" id="practice-exam-filter">
+        <option value="both">Both (AZ-500 + SC-100)</option>
+        <option value="AZ-500">AZ-500 only</option>
+        <option value="SC-100">SC-100 only</option>
+      </select>
+
+      <button class="btn-ghost practice-start-btn" id="practice-start">Start →</button>
+    </div>
+
+    <!-- ── Session screen ── -->
+    <div id="practice-session" hidden>
+      <div class="practice-progress-wrap">
+        <div class="practice-progress-track">
+          <div class="practice-progress-fill" id="practice-progress-fill"></div>
+        </div>
+        <div class="practice-progress-meta">
+          <span id="practice-q-num" aria-live="polite"></span>
+          <span class="practice-timer" id="practice-timer" hidden aria-live="polite"></span>
+        </div>
+      </div>
+
+      <div class="practice-q-card" id="practice-q-card">
+        <p class="practice-q-meta">
+          <span class="tier-badge" id="pq-exam"></span>
+          <span class="practice-q-domain" id="pq-domain"></span>
+        </p>
+        <p class="practice-q-stem" id="pq-stem"></p>
+
+        <div class="practice-choices" id="practice-choices" role="group" aria-label="Answer choices"></div>
+
+        <div class="practice-explanation" id="practice-explanation" hidden>
+          <p class="practice-explanation-text" id="pq-explanation"></p>
+          <p class="practice-ref" id="pq-ref"></p>
+        </div>
+
+        <div class="practice-q-actions">
+          <button class="btn-ghost" id="practice-next" hidden>Next →</button>
+          <button class="btn-ghost" id="practice-finish" hidden>Finish session</button>
+          <p class="practice-shortcut-hint" aria-hidden="true">A · B · C · D to answer · Enter to advance</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Results screen ── -->
+    <div id="practice-results" hidden>
+      <div class="practice-results-score">
+        <span class="practice-score-num" id="results-score-pct"></span>
+        <span class="practice-score-label" id="results-score-label"></span>
+      </div>
+      <div class="practice-results-domains" id="results-domains"></div>
+      <div class="practice-results-review" id="results-review"></div>
+      <button class="btn-ghost practice-restart-btn" id="results-new">New session</button>
+      <p class="practice-results-foot">Review your <a href="/objectives/">Exam Coverage</a> to see which objectives need more focus.</p>
+    </div>
+  </article>
+
+  <script>
+    import { db } from '../lib/db';
+    import { computeDomainScores, selectQuestions } from '../lib/practice';
+    import type { PracticeQuestion } from '../lib/practice';
+    import type { PracticeResultRow } from '../lib/db';
+
+    // ── Question bank ────────────────────────────────────────────────────────
+    const dataEl = document.getElementById('practice-q-data');
+    if (!dataEl) throw new Error('Practice: missing question bank');
+    const ALL_QUESTIONS: PracticeQuestion[] = JSON.parse(dataEl.textContent ?? '[]');
+
+    // ── Session state ────────────────────────────────────────────────────────
+    type Mode = 'study' | 'timed' | 'weak';
+    let currentMode: Mode = 'study';
+    let currentExam = 'both';
+    let sessionId = '';
+    let questions: PracticeQuestion[] = [];
+    let sessionBuffer: Omit<PracticeResultRow, 'id'>[] = [];
+    let currentIdx = 0;
+    let answered = false;
+    let timerHandle: ReturnType<typeof setInterval> | null = null;
+    let secondsLeft = 0;
+
+    const MODE_DESCS: Record<Mode, string> = {
+      study: 'Immediate feedback after each question. Best for first-pass learning.',
+      timed: 'Simulated exam: no feedback during the session. Results shown at the end.',
+      weak: 'Questions weighted toward your weakest domains based on the last 30 days.',
+    };
+    const STUDY_COUNT = 10;
+    const TIMED_COUNT = 45;
+
+    // ── Element refs ─────────────────────────────────────────────────────────
+    const controlsEl = document.getElementById('practice-controls')!;
+    const sessionEl  = document.getElementById('practice-session')!;
+    const resultsEl  = document.getElementById('practice-results')!;
+    const modeDescEl = document.getElementById('practice-mode-desc')!;
+    const progressFill = document.getElementById('practice-progress-fill') as HTMLDivElement;
+    const qNumEl    = document.getElementById('practice-q-num')!;
+    const timerEl   = document.getElementById('practice-timer')!;
+    const pqExam    = document.getElementById('pq-exam')!;
+    const pqDomain  = document.getElementById('pq-domain')!;
+    const pqStem    = document.getElementById('pq-stem')!;
+    const choicesEl = document.getElementById('practice-choices')!;
+    const explanationEl = document.getElementById('practice-explanation')!;
+    const pqExplanation = document.getElementById('pq-explanation')!;
+    const pqRef     = document.getElementById('pq-ref')!;
+    const nextBtn   = document.getElementById('practice-next') as HTMLButtonElement;
+    const finishBtn = document.getElementById('practice-finish') as HTMLButtonElement;
+    const scorePct  = document.getElementById('results-score-pct')!;
+    const scoreLabel = document.getElementById('results-score-label')!;
+    const domainsEl = document.getElementById('results-domains')!;
+    const reviewEl  = document.getElementById('results-review')!;
+
+    // ── Mode tab switching ───────────────────────────────────────────────────
+    document.querySelectorAll<HTMLButtonElement>('.practice-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll<HTMLButtonElement>('.practice-tab').forEach(t => {
+          t.classList.remove('is-active');
+          t.setAttribute('aria-selected', 'false');
+        });
+        tab.classList.add('is-active');
+        tab.setAttribute('aria-selected', 'true');
+        currentMode = (tab.dataset.mode ?? 'study') as Mode;
+        modeDescEl.textContent = MODE_DESCS[currentMode];
+      });
+    });
+
+    // ── Start session ────────────────────────────────────────────────────────
+    document.getElementById('practice-start')?.addEventListener('click', async () => {
+      currentExam = (document.getElementById('practice-exam-filter') as HTMLSelectElement).value;
+      const count = currentMode === 'timed' ? TIMED_COUNT : STUDY_COUNT;
+
+      const rows = await db.practiceResults.toArray();
+      const domainScores = computeDomainScores(rows, currentExam, Date.now());
+      questions = selectQuestions(ALL_QUESTIONS, currentExam, currentMode, domainScores, count, Math.random.bind(Math));
+
+      if (questions.length === 0) {
+        modeDescEl.textContent = 'No questions available for the selected exam filter.';
+        return;
+      }
+
+      sessionId = crypto.randomUUID();
+      sessionBuffer = [];
+      currentIdx = 0;
+      answered = false;
+
+      controlsEl.hidden = true;
+      resultsEl.hidden = true;
+      sessionEl.hidden = false;
+
+      if (currentMode === 'timed') {
+        secondsLeft = questions.length * 120; // 2 minutes per question
+        timerEl.hidden = false;
+        startTimer();
+      } else {
+        timerEl.hidden = true;
+      }
+
+      showQuestion(0);
+    });
+
+    function showQuestion(idx: number): void {
+      const q = questions[idx];
+      if (!q) return;
+      answered = false;
+
+      // Progress
+      const pct = Math.round((idx / questions.length) * 100);
+      progressFill.style.width = `${pct}%`;
+      qNumEl.textContent = `Question ${idx + 1} of ${questions.length}`;
+
+      // Meta
+      pqExam.textContent = q.exam;
+      pqDomain.textContent = q.domain;
+      pqStem.textContent = q.stem;
+
+      // Choices
+      choicesEl.innerHTML = '';
+      for (const [key, text] of Object.entries(q.choices)) {
+        const btn = document.createElement('button');
+        btn.className = 'practice-choice';
+        btn.dataset.choice = key;
+        btn.innerHTML = `<span class="practice-choice-label">${key}</span><span class="practice-choice-text">${text}</span>`;
+        btn.addEventListener('click', () => handleChoice(key));
+        choicesEl.appendChild(btn);
+      }
+
+      // Hide explanation and navigation
+      explanationEl.hidden = true;
+      nextBtn.hidden = true;
+      finishBtn.hidden = true;
+    }
+
+    function handleChoice(choice: string): void {
+      if (answered) return;
+      answered = true;
+
+      const q = questions[currentIdx];
+      if (!q) return;
+      const correct = choice === q.answer;
+      const now = Date.now();
+
+      const row: Omit<PracticeResultRow, 'id'> = {
+        sessionId,
+        questionId: q.id,
+        exam: q.exam,
+        domain: q.domain,
+        correct,
+        chosenAnswer: choice,
+        reviewedAt: now,
+      };
+
+      if (currentMode === 'timed') {
+        sessionBuffer.push(row);
+      } else {
+        void db.practiceResults.add(row as PracticeResultRow);
+      }
+
+      // Visual feedback on choice buttons
+      document.querySelectorAll<HTMLButtonElement>('.practice-choice').forEach(btn => {
+        btn.disabled = true;
+        if (btn.dataset.choice === q.answer) btn.classList.add('is-correct');
+        else if (btn.dataset.choice === choice && !correct) btn.classList.add('is-wrong');
+      });
+
+      // Show explanation immediately in Study / Weak-Area modes
+      if (currentMode !== 'timed') {
+        pqExplanation.textContent = q.explanation;
+        pqRef.innerHTML = q.refs.map(r => `<a href="${r}">Study unit</a>`).join(' · ');
+        explanationEl.hidden = false;
+      }
+
+      const isLast = currentIdx === questions.length - 1;
+      if (isLast) {
+        finishBtn.hidden = false;
+      } else {
+        nextBtn.hidden = false;
+      }
+    }
+
+    nextBtn.addEventListener('click', () => {
+      currentIdx++;
+      showQuestion(currentIdx);
+    });
+
+    finishBtn.addEventListener('click', () => finishSession());
+
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (sessionEl.hidden) return;
+      if (['A', 'B', 'C', 'D'].includes(e.key.toUpperCase()) && !answered) {
+        const btn = choicesEl.querySelector<HTMLButtonElement>(`[data-choice="${e.key.toUpperCase()}"]`);
+        if (btn && !btn.disabled) handleChoice(e.key.toUpperCase());
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (!nextBtn.hidden && !nextBtn.disabled) { e.preventDefault(); nextBtn.click(); }
+        else if (!finishBtn.hidden && !finishBtn.disabled) { e.preventDefault(); finishBtn.click(); }
+      }
+    });
+
+    async function finishSession(): Promise<void> {
+      stopTimer();
+
+      if (currentMode === 'timed' && sessionBuffer.length > 0) {
+        await db.practiceResults.bulkAdd(sessionBuffer as PracticeResultRow[]);
+      }
+
+      sessionEl.hidden = true;
+      showResults();
+    }
+
+    function showResults(): void {
+      if (currentMode !== 'timed') {
+        // Re-read from sessionBuffer if we wrote to DB individually; fallback to questions
+        // Since we wrote them directly, re-query is safer — but session just ended so
+        // use the sessionId to get accurate data.
+        void (async () => {
+          const dbRows = await db.practiceResults
+            .where('sessionId').equals(sessionId).toArray();
+          renderResults(dbRows);
+        })();
+        return;
+      }
+
+      renderResults(sessionBuffer as PracticeResultRow[]);
+    }
+
+    function renderResults(rows: PracticeResultRow[]): void {
+      const totalCorrect = rows.filter(r => r.correct).length;
+      const total = rows.length;
+      const pct = total === 0 ? 0 : Math.round((totalCorrect / total) * 100);
+
+      scorePct.textContent = `${pct}%`;
+      scoreLabel.textContent = `${totalCorrect} of ${total} correct`;
+
+      // Per-domain breakdown
+      const domainMap = new Map<string, { correct: number; total: number }>();
+      for (const r of rows) {
+        const s = domainMap.get(r.domain) ?? { correct: 0, total: 0 };
+        s.total++;
+        if (r.correct) s.correct++;
+        domainMap.set(r.domain, s);
+      }
+      domainsEl.innerHTML = [...domainMap.entries()]
+        .sort((a, b) => {
+          const pctA = Math.round((a[1].correct / a[1].total) * 100);
+          const pctB = Math.round((b[1].correct / b[1].total) * 100);
+          return pctA - pctB;
+        })
+        .map(([domain, s]) => {
+          const dp = Math.round((s.correct / s.total) * 100);
+          const cls = dp < 60 ? 'danger' : dp < 80 ? 'warn' : 'ok';
+          return `<div class="results-domain-row">
+            <span class="results-domain-name">${domain}</span>
+            <div class="results-domain-bar-wrap">
+              <div class="results-domain-bar results-domain-bar--${cls}" style="width:${dp}%"></div>
+            </div>
+            <span class="results-domain-pct">${dp}%</span>
+          </div>`;
+        }).join('');
+
+      // Full question review
+      const qMap = new Map(questions.map(q => [q.id, q]));
+      reviewEl.innerHTML = '<h3 class="practice-review-heading">Question review</h3>' +
+        rows.map(r => {
+          const q = qMap.get(r.questionId);
+          if (!q) return '';
+          const icon = r.correct ? '✓' : '✗';
+          const cls = r.correct ? 'is-correct-text' : 'is-wrong-text';
+          return `<div class="practice-review-item">
+            <p class="practice-review-q"><span class="${cls}">${icon}</span> ${q.stem}</p>
+            <p class="practice-review-ans">
+              ${r.correct ? '' : `<span class="is-wrong-text">Your answer: ${r.chosenAnswer}. </span>`}
+              <span class="is-correct-text">Correct: ${q.answer}.</span>
+            </p>
+            <p class="practice-review-exp">${q.explanation}</p>
+          </div>`;
+        }).join('');
+
+      resultsEl.hidden = false;
+    }
+
+    document.getElementById('results-new')?.addEventListener('click', () => {
+      resultsEl.hidden = true;
+      controlsEl.hidden = false;
+    });
+
+    // ── Timer ────────────────────────────────────────────────────────────────
+    function startTimer(): void {
+      renderTimer();
+      timerHandle = setInterval(() => {
+        secondsLeft--;
+        renderTimer();
+        if (secondsLeft <= 0) finishSession();
+      }, 1000);
+    }
+
+    function stopTimer(): void {
+      if (timerHandle !== null) { clearInterval(timerHandle); timerHandle = null; }
+    }
+
+    function renderTimer(): void {
+      const m = Math.floor(secondsLeft / 60).toString().padStart(2, '0');
+      const s = (secondsLeft % 60).toString().padStart(2, '0');
+      timerEl.textContent = `${m}:${s}`;
+      timerEl.classList.toggle('practice-timer--warn', secondsLeft <= 300);
+    }
+  </script>
+
+  <style>
+    /* ── layout ─────────────────────────────────────── */
+    .practice { padding-top: 2rem; }
+
+    /* ── controls ───────────────────────────────────── */
+    .practice-controls { max-width: 52ch; }
+
+    .practice-mode-tabs {
+      display: flex; gap: .5rem; margin-bottom: .75rem;
+    }
+    .practice-tab {
+      font: inherit; font-size: .9rem;
+      background: var(--surface); color: var(--ink-soft);
+      border: 1px solid var(--line); border-radius: 7px;
+      padding: .4rem .85rem; cursor: pointer;
+      transition: border-color .1s, background .1s;
+    }
+    .practice-tab:hover { border-color: var(--accent); color: var(--ink); }
+    .practice-tab.is-active {
+      background: var(--accent-tint); border-color: var(--accent);
+      color: var(--accent-deep); font-weight: 600;
+    }
+    .practice-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .practice-mode-desc { font-size: .88rem; color: var(--ink-faint); margin: 0 0 1.4rem; min-height: 1.2em; }
+
+    .practice-exam-label {
+      display: block; font-size: .78rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .1em;
+      color: var(--ink-faint); margin-bottom: .45rem;
+    }
+    .practice-exam-select {
+      font: inherit; font-size: .93rem; width: 100%;
+      background: var(--surface); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 8px;
+      padding: .5rem .75rem; cursor: pointer; margin-bottom: 1.4rem;
+    }
+    .practice-exam-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .practice-start-btn { margin-top: .4rem; }
+
+    /* ── session — progress ──────────────────────────── */
+    .practice-progress-wrap { margin-bottom: 1.4rem; }
+    .practice-progress-track {
+      height: 4px; background: var(--line); border-radius: 2px; overflow: hidden;
+      margin-bottom: .45rem;
+    }
+    .practice-progress-fill {
+      height: 100%; background: var(--accent);
+      border-radius: 2px; transition: width .25s;
+    }
+    .practice-progress-meta {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: .83rem; color: var(--ink-faint);
+    }
+    .practice-timer {
+      font-family: var(--mono); font-size: 1rem; font-weight: 600;
+      color: var(--accent-deep); letter-spacing: .04em;
+    }
+    .practice-timer--warn { color: var(--danger); }
+
+    /* ── question card ───────────────────────────────── */
+    .practice-q-card {
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 12px; padding: 1.6rem; max-width: 68ch;
+    }
+    .practice-q-meta {
+      display: flex; align-items: center; gap: .7rem; margin-bottom: 1rem;
+      font-size: .83rem; color: var(--ink-faint);
+    }
+    .practice-q-domain { color: var(--ink-soft); }
+    .practice-q-stem {
+      font-size: 1.03rem; font-weight: 500; line-height: 1.5;
+      color: var(--ink); margin: 0 0 1.2rem;
+    }
+
+    /* ── choices ─────────────────────────────────────── */
+    .practice-choices { display: flex; flex-direction: column; gap: .5rem; margin-bottom: 1.3rem; }
+
+    .practice-choice {
+      display: flex; align-items: baseline; gap: .75rem;
+      font: inherit; font-size: .93rem; text-align: left;
+      background: var(--surface-2); color: var(--ink-soft);
+      border: 1.5px solid var(--line); border-radius: 8px;
+      padding: .6rem .85rem; cursor: pointer;
+      transition: border-color .1s, background .1s, color .1s;
+    }
+    .practice-choice:hover:not(:disabled) {
+      border-color: var(--accent); color: var(--ink); background: var(--accent-tint-2);
+    }
+    .practice-choice.is-correct {
+      border-color: var(--c-tip); background: var(--c-tip-bg);
+      color: var(--c-tip); font-weight: 600;
+    }
+    .practice-choice.is-wrong {
+      border-color: var(--danger); background: var(--danger-tint);
+      color: var(--danger); font-weight: 600;
+    }
+    .practice-choice:disabled { cursor: default; }
+    .practice-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .practice-choice-label {
+      font-family: var(--mono); font-size: .76rem; font-weight: 700;
+      min-width: 1.3em; color: inherit;
+    }
+    .practice-choice-text { flex: 1; }
+
+    /* ── explanation ─────────────────────────────────── */
+    .practice-explanation {
+      border-top: 1px solid var(--line-soft);
+      padding-top: .9rem; margin-bottom: 1.1rem;
+    }
+    .practice-explanation-text { font-size: .9rem; color: var(--ink-soft); margin: 0 0 .45rem; line-height: 1.55; }
+    .practice-ref { font-size: .82rem; color: var(--ink-faint); margin: 0; }
+    .practice-ref a { color: var(--accent); }
+
+    .practice-q-actions { display: flex; gap: .7rem; flex-wrap: wrap; }
+
+    /* ── results ─────────────────────────────────────── */
+    .practice-results-score { display: flex; align-items: baseline; gap: .7rem; margin-bottom: 1.2rem; }
+    .practice-score-num {
+      font-family: var(--serif); font-size: 2.6rem;
+      font-weight: 600; color: var(--ink); letter-spacing: -.01em;
+    }
+    .practice-score-label { font-size: 1rem; color: var(--ink-soft); }
+
+    /* ── domain bars ─────────────────────────────────── */
+    .practice-results-domains { margin-bottom: 1.8rem; }
+    .results-domain-row {
+      display: grid; grid-template-columns: 1fr 120px 3rem;
+      align-items: center; gap: .75rem; margin-bottom: .5rem;
+    }
+    .results-domain-name { font-size: .88rem; color: var(--ink); }
+    .results-domain-bar-wrap { background: var(--line); border-radius: 3px; height: 8px; overflow: hidden; }
+    .results-domain-bar { height: 100%; border-radius: 3px; transition: width .3s; }
+    .results-domain-bar--ok     { background: var(--c-tip); }
+    .results-domain-bar--warn   { background: var(--c-warning); }
+    .results-domain-bar--danger { background: var(--danger); }
+    .results-domain-pct { font-size: .82rem; color: var(--ink-faint); text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* ── question review ──────────────────────────────── */
+    .practice-review-heading { font-size: .95rem; font-weight: 700; margin: 0 0 1rem; color: var(--ink); }
+    .practice-review-item {
+      border-bottom: 1px solid var(--line-soft); padding-bottom: .9rem; margin-bottom: .9rem;
+    }
+    .practice-review-q { font-size: .92rem; color: var(--ink); margin: 0 0 .3rem; line-height: 1.45; }
+    .practice-review-ans { font-size: .85rem; margin: 0 0 .3rem; }
+    .practice-review-exp { font-size: .85rem; color: var(--ink-faint); margin: 0; line-height: 1.5; }
+    .is-correct-text { color: var(--c-tip); font-weight: 600; }
+    .is-wrong-text   { color: var(--danger); font-weight: 600; }
+
+    .practice-restart-btn { margin-top: .5rem; }
+  </style>
+</Base>

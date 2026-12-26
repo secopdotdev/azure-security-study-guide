@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="AZ-500 / SC-100 study">
+  <rect width="512" height="512" rx="96" fill="#1f4e8c"/>
+  <!-- shield -->
+  <path d="M256 96 L392 146 V268 C392 350 332 398 256 430 C180 398 120 350 120 268 V146 Z"
+        fill="none" stroke="#eaf0f8" stroke-width="14" stroke-linejoin="round" opacity="0.45"/>
+  <text x="256" y="248" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif"
+        font-size="118" font-weight="700" fill="#ffffff" letter-spacing="2">AZ</text>
+  <text x="256" y="356" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif"
+        font-size="118" font-weight="700" fill="#cfe0f4" letter-spacing="2">SC</text>
+</svg>

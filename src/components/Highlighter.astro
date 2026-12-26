@@ -1,0 +1,357 @@
+---
+// Notes & highlights island.Lets the reader select prose, highlight
+// it in one of four colors, and attach a personal note — all stored client-side
+// (IndexedDB), never written back to the immutable vault. Highlights re-anchor on
+// load via a TextQuoteSelector (src/lib/highlights.ts); a quote whose text no
+// longer exists becomes an orphan, surfaced in My Notes rather than silently lost.
+---
+
+<div id="hl-toolbar" class="hl-toolbar" role="toolbar" aria-label="Highlight selection" hidden>
+  <button type="button" class="hl-swatch" data-color="yellow" aria-label="Highlight yellow"></button>
+  <button type="button" class="hl-swatch" data-color="green" aria-label="Highlight green"></button>
+  <button type="button" class="hl-swatch" data-color="blue" aria-label="Highlight blue"></button>
+  <button type="button" class="hl-swatch" data-color="pink" aria-label="Highlight pink"></button>
+  <span class="hl-sep" aria-hidden="true"></span>
+  <button type="button" class="hl-note-btn" id="hl-add-note">Note</button>
+</div>
+
+<div id="hl-popover" class="hl-popover" role="dialog" aria-label="Highlight note" hidden>
+  <textarea id="hl-note-text" class="hl-note-text" rows="3" placeholder="Add a note (optional)…" aria-label="Note text"></textarea>
+  <div class="hl-popover-colors" role="group" aria-label="Highlight color">
+    <button type="button" class="hl-swatch" data-color="yellow" aria-label="Yellow"></button>
+    <button type="button" class="hl-swatch" data-color="green" aria-label="Green"></button>
+    <button type="button" class="hl-swatch" data-color="blue" aria-label="Blue"></button>
+    <button type="button" class="hl-swatch" data-color="pink" aria-label="Pink"></button>
+  </div>
+  <div class="hl-popover-actions">
+    <button type="button" class="btn-ghost hl-danger" id="hl-delete">Delete</button>
+    <button type="button" class="btn-ghost" id="hl-save">Save</button>
+  </div>
+</div>
+
+<script>
+  import { db, type NoteRow } from '../lib/db';
+  import {
+    makeQuote,
+    locateQuote,
+    highlightId,
+    normalizeColor,
+    type HighlightColor,
+  } from '../lib/highlights';
+
+  const article = document.querySelector<HTMLElement>('article.prose');
+  const toolbar = document.getElementById('hl-toolbar');
+  const popover = document.getElementById('hl-popover');
+
+  if (article && toolbar && popover) {
+    const slug = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+    const label = document.querySelector('.page-title')?.textContent?.trim() || slug;
+    const noteText = popover.querySelector<HTMLTextAreaElement>('#hl-note-text')!;
+
+    // Selection captured at mouseup, so toolbar clicks can't lose it.
+    let pending: { start: number; end: number } | null = null;
+    // The highlight id currently open in the popover.
+    let editing: string | null = null;
+
+    // ── text-node index over the article (text content only) ──────────────────
+    function buildIndex(): { nodes: { node: Text; start: number }[]; text: string } {
+      const walker = document.createTreeWalker(article!, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          const p = (n as Text).parentElement;
+          if (!p || p.closest('.hl-toolbar, .hl-popover')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      const nodes: { node: Text; start: number }[] = [];
+      let text = '';
+      let n: Node | null;
+      while ((n = walker.nextNode())) {
+        const t = n as Text;
+        nodes.push({ node: t, start: text.length });
+        text += t.data;
+      }
+      return { nodes, text };
+    }
+
+    // Wrap the half-open global range [start,end) in <mark> pieces (one per text
+    // node it spans), all sharing the id. Splitting text never changes the text
+    // content, so global offsets stay valid across calls.
+    function wrap(start: number, end: number, id: string, color: string, hasNote: boolean): void {
+      const { nodes } = buildIndex();
+      for (const entry of nodes) {
+        const nodeStart = entry.start;
+        const nodeEnd = nodeStart + entry.node.data.length;
+        const a = Math.max(start, nodeStart);
+        const b = Math.min(end, nodeEnd);
+        if (a >= b) continue;
+        let target: Text = entry.node;
+        const localStart = a - nodeStart;
+        const localEnd = b - nodeStart;
+        if (localStart > 0) target = target.splitText(localStart);
+        if (localEnd - localStart < target.data.length) target.splitText(localEnd - localStart);
+        const mark = document.createElement('mark');
+        mark.className = 'hl';
+        mark.dataset.id = id;
+        mark.dataset.color = color;
+        if (hasNote) mark.dataset.hasNote = 'true';
+        target.parentNode?.replaceChild(mark, target);
+        mark.appendChild(target);
+      }
+    }
+
+    function unwrap(id: string): void {
+      for (const mark of Array.from(document.querySelectorAll<HTMLElement>(`mark.hl[data-id="${id}"]`))) {
+        const parent = mark.parentNode;
+        if (!parent) continue;
+        while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+        parent.removeChild(mark);
+        (parent as Element).normalize?.();
+      }
+    }
+
+    function setMarkState(id: string, color: string, hasNote: boolean): void {
+      for (const mark of Array.from(document.querySelectorAll<HTMLElement>(`mark.hl[data-id="${id}"]`))) {
+        mark.dataset.color = color;
+        if (hasNote) mark.dataset.hasNote = 'true';
+        else delete mark.dataset.hasNote;
+      }
+    }
+
+    // Map a live selection to global char offsets that align with buildIndex().
+    function selectionOffsets(): { start: number; end: number; rect: DOMRect } | null {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+      const range = sel.getRangeAt(0);
+      if (!article!.contains(range.commonAncestorContainer)) return null;
+      const exact = range.toString();
+      if (exact.trim().length === 0) return null;
+      const pre = document.createRange();
+      pre.setStart(article!, 0);
+      pre.setEnd(range.startContainer, range.startOffset);
+      const start = pre.toString().length;
+      return { start, end: start + exact.length, rect: range.getBoundingClientRect() };
+    }
+
+    function place(el: HTMLElement, rect: DOMRect): void {
+      el.hidden = false;
+      const top = rect.top - el.offsetHeight - 8;
+      const left = Math.min(
+        Math.max(8, rect.left + rect.width / 2 - el.offsetWidth / 2),
+        window.innerWidth - el.offsetWidth - 8,
+      );
+      el.style.top = `${(top < 8 ? rect.bottom + 8 : top) + window.scrollY}px`;
+      el.style.left = `${left + window.scrollX}px`;
+    }
+
+    function hideToolbar(): void {
+      toolbar!.hidden = true;
+      pending = null;
+    }
+    function hidePopover(): void {
+      popover!.hidden = true;
+      editing = null;
+    }
+
+    // ── create a highlight from the pending selection ─────────────────────────
+    async function createHighlight(color: HighlightColor, withNote: boolean): Promise<void> {
+      if (!pending) return;
+      const { text } = buildIndex();
+      const sel = makeQuote(text, pending.start, pending.end);
+      const id = highlightId(slug, sel);
+      const now = Date.now();
+      const existing = await db.notes.get(id);
+      const row: NoteRow = {
+        id,
+        noteSlug: slug,
+        noteLabel: label,
+        exact: sel.exact,
+        prefix: sel.prefix,
+        suffix: sel.suffix,
+        color,
+        note: existing?.note ?? '',
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await db.notes.put(row);
+      if (!existing) wrap(pending.start, pending.end, id, color, row.note.length > 0);
+      else setMarkState(id, color, row.note.length > 0);
+      window.getSelection()?.removeAllRanges();
+      hideToolbar();
+      if (withNote) openPopover(id);
+    }
+
+    // ── open/save/delete the note popover for an existing highlight ───────────
+    async function openPopover(id: string): Promise<void> {
+      const row = await db.notes.get(id);
+      if (!row) return;
+      editing = id;
+      noteText.value = row.note;
+      for (const sw of Array.from(popover!.querySelectorAll<HTMLElement>('.hl-popover-colors .hl-swatch'))) {
+        sw.classList.toggle('is-active', sw.dataset.color === normalizeColor(row.color));
+      }
+      const mark = document.querySelector<HTMLElement>(`mark.hl[data-id="${id}"]`);
+      const rect = mark?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2, window.innerHeight / 2, 0, 0);
+      hideToolbar();
+      place(popover!, rect);
+      noteText.focus();
+    }
+
+    async function savePopover(): Promise<void> {
+      if (!editing) return;
+      const row = await db.notes.get(editing);
+      if (!row) return;
+      const activeColor = popover!.querySelector<HTMLElement>('.hl-popover-colors .hl-swatch.is-active')?.dataset.color;
+      row.note = noteText.value.trim();
+      row.color = normalizeColor(activeColor ?? row.color);
+      row.updatedAt = Date.now();
+      await db.notes.put(row);
+      setMarkState(row.id, row.color, row.note.length > 0);
+      hidePopover();
+    }
+
+    async function deleteEditing(): Promise<void> {
+      if (!editing) return;
+      await db.notes.delete(editing);
+      unwrap(editing);
+      hidePopover();
+    }
+
+    // ── load existing highlights for this page ────────────────────────────────
+    async function loadHighlights(): Promise<void> {
+      const rows = await db.notes.where('noteSlug').equals(slug).toArray();
+      if (rows.length === 0) return;
+      const { text } = buildIndex();
+      // Wrap descending by located start so earlier offsets aren't disturbed.
+      const located = rows
+        .map((r) => ({ r, hit: locateQuote(text, { exact: r.exact, prefix: r.prefix, suffix: r.suffix }) }))
+        .filter((x): x is { r: NoteRow; hit: { start: number; end: number } } => x.hit !== null)
+        .sort((a, b) => b.hit.start - a.hit.start);
+      for (const { r, hit } of located) {
+        wrap(hit.start, hit.end, r.id, normalizeColor(r.color), r.note.length > 0);
+      }
+    }
+
+    // ── events ────────────────────────────────────────────────────────────────
+    article.addEventListener('mouseup', () => {
+      // A click on an existing highlight opens its note instead of the toolbar.
+      const offsets = selectionOffsets();
+      if (offsets) {
+        pending = { start: offsets.start, end: offsets.end };
+        place(toolbar!, offsets.rect);
+      } else {
+        hideToolbar();
+      }
+    });
+
+    article.addEventListener('click', (e) => {
+      const mark = (e.target as HTMLElement).closest('mark.hl') as HTMLElement | null;
+      if (mark && window.getSelection()?.isCollapsed !== false) {
+        const id = mark.dataset.id;
+        if (id) void openPopover(id);
+      }
+    });
+
+    // Toolbar: color swatches create a highlight; "Note" creates + opens the note.
+    for (const sw of Array.from(toolbar.querySelectorAll<HTMLElement>('.hl-swatch'))) {
+      sw.addEventListener('mousedown', (e) => e.preventDefault());
+      sw.addEventListener('click', () => void createHighlight(normalizeColor(sw.dataset.color), false));
+    }
+    document.getElementById('hl-add-note')?.addEventListener('mousedown', (e) => e.preventDefault());
+    document.getElementById('hl-add-note')?.addEventListener('click', () => void createHighlight('yellow', true));
+
+    // Popover color picker.
+    for (const sw of Array.from(popover.querySelectorAll<HTMLElement>('.hl-popover-colors .hl-swatch'))) {
+      sw.addEventListener('click', () => {
+        for (const s of Array.from(popover!.querySelectorAll('.hl-popover-colors .hl-swatch'))) s.classList.remove('is-active');
+        sw.classList.add('is-active');
+      });
+    }
+    document.getElementById('hl-save')?.addEventListener('click', () => void savePopover());
+    document.getElementById('hl-delete')?.addEventListener('click', () => void deleteEditing());
+
+    // Dismiss on outside click / Escape.
+    document.addEventListener('mousedown', (e) => {
+      const t = e.target as Node;
+      if (!toolbar!.hidden && !toolbar!.contains(t)) hideToolbar();
+      if (!popover!.hidden && !popover!.contains(t) && !(t as HTMLElement).closest?.('mark.hl')) hidePopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        hideToolbar();
+        hidePopover();
+      }
+    });
+
+    void loadHighlights();
+  }
+</script>
+
+<style>
+  .hl-toolbar,
+  .hl-popover {
+    position: absolute;
+    z-index: 50;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 18%, transparent);
+  }
+  .hl-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.35rem 0.45rem;
+  }
+  .hl-sep {
+    width: 1px;
+    align-self: stretch;
+    background: var(--line);
+    margin: 0.1rem 0.15rem;
+  }
+  .hl-swatch {
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+    cursor: pointer;
+    padding: 0;
+  }
+  .hl-swatch[data-color='yellow'] { background: #fde6a8; }
+  .hl-swatch[data-color='green'] { background: #bfe6c8; }
+  .hl-swatch[data-color='blue'] { background: #bcd8f5; }
+  .hl-swatch[data-color='pink'] { background: #f6c9da; }
+  .hl-swatch:hover { transform: scale(1.12); }
+  .hl-swatch.is-active { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .hl-note-btn {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--ink-soft);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 0.15rem 0.4rem;
+    border-radius: 6px;
+  }
+  .hl-note-btn:hover { background: var(--accent-tint); color: var(--accent-deep); }
+  .hl-popover {
+    width: min(20rem, 90vw);
+    padding: 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .hl-note-text {
+    font: inherit;
+    font-size: 0.88rem;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 0.5rem 0.6rem;
+    resize: vertical;
+  }
+  .hl-popover-colors { display: flex; gap: 0.45rem; }
+  .hl-popover-actions { display: flex; justify-content: space-between; gap: 0.5rem; }
+  .hl-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+  .hl-danger:hover { background: var(--danger-tint); }
+</style>

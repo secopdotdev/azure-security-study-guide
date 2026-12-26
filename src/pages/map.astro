@@ -1,0 +1,150 @@
+---
+import Base from '../layouts/Base.astro';
+import graphData from '../generated/graph.json';
+
+// Concept map —the vault's own [[wikilink]] graph plus the 8-unit
+// study-order backbone, built read-only at build time (src/scripts/graph-extract.mjs).
+// Cytoscape is lazy-imported only on this page (zero JS on reading pages). A real
+// link list below the canvas gives a keyboard/screen-reader path to every node.
+const nodes = graphData.nodes ?? [];
+const edges = graphData.edges ?? [];
+const graphJson = JSON.stringify({ nodes, edges }).replace(/</g, '\\u003c');
+
+// Order the fallback list the way the rail does: hub, units, then review tiers.
+const order = ['hub', 'full', 'high-roi', 'cheat', 'appendix'];
+const sorted = [...nodes].sort(
+  (a, b) => order.indexOf(a.tier) - order.indexOf(b.tier) || (a.unit ?? 99) - (b.unit ?? 99),
+);
+---
+
+<Base title="Concept Map">
+  <article class="prose map-page">
+    <h1 class="page-title">Concept Map</h1>
+    <p class="map-lead">
+      The vault's own links, drawn as a graph: {nodes.length} notes connected by {edges.length} links — the
+      blue backbone is the 8-unit study order, the lighter threads are <code>[[wikilinks]]</code> between notes.
+      Click a node to open it.
+    </p>
+
+    <script type="application/json" id="graph-data" is:inline set:html={graphJson} />
+
+    <div class="map-legend" aria-hidden="true">
+      <span class="map-legend-item"><span class="map-dot" data-tier="full"></span> Unit</span>
+      <span class="map-legend-item"><span class="map-dot" data-tier="hub"></span> Hub</span>
+      <span class="map-legend-item"><span class="map-dot" data-tier="cheat"></span> Cheat</span>
+      <span class="map-legend-item"><span class="map-dot" data-tier="high-roi"></span> High-ROI</span>
+      <span class="map-legend-item"><span class="map-dot" data-tier="appendix"></span> Appendix</span>
+    </div>
+
+    <div id="cy" class="map-canvas" role="img" aria-label="Concept map of the study vault — see the list below for an accessible index of every node."></div>
+
+    <nav class="map-index" aria-label="All notes">
+      <p class="map-index-title">Jump to a note</p>
+      <ul class="map-index-list">
+        {sorted.map((n) => (
+          <li>
+            <a href={n.url} class="map-index-link" data-tier={n.tier}>
+              {n.unit != null && <span class="rail-num">{String(n.unit).padStart(2, '0')}</span>}
+              <span>{n.label}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  </article>
+
+  <script>
+    import type cytoscape from 'cytoscape';
+
+    interface GraphNode { id: string; label: string; url: string; tier: string; unit: number | null }
+    interface GraphEdge { source: string; target: string; kind: string }
+
+    const host = document.getElementById('cy');
+    const dataEl = document.getElementById('graph-data');
+    if (host && dataEl) {
+      const graph = JSON.parse(dataEl.textContent || '{}') as { nodes: GraphNode[]; edges: GraphEdge[] };
+
+      const PALETTE = {
+        light: {
+          full: '#1f4e8c', hub: '#5b3fa6', cheat: '#7d5600', 'high-roi': '#136b4a', appendix: '#454853',
+          label: '#1c1d22', wikilink: '#cfcabd', study: '#1f4e8c', border: '#ffffff',
+        },
+        dark: {
+          full: '#6aa5e6', hub: '#b39ce8', cheat: '#e6b65c', 'high-roi': '#5fcf9e', appendix: '#aab2c0',
+          label: '#e7e9ee', wikilink: '#3a3f48', study: '#6aa5e6', border: '#14161a',
+        },
+      } as const;
+
+      type Theme = keyof typeof PALETTE;
+      const theme = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+      const tierColor = (p: (typeof PALETTE)[Theme], tier: string): string =>
+        (p as Record<string, string>)[tier] ?? p.appendix;
+
+      function buildStyle(t: Theme): cytoscape.StylesheetJson {
+        const p = PALETTE[t];
+        return [
+          {
+            selector: 'node',
+            style: {
+              'background-color': (ele: cytoscape.NodeSingular) => tierColor(p, ele.data('tier') as string),
+              'border-color': p.border,
+              'border-width': 1.5,
+              label: 'data(label)',
+              color: p.label,
+              'font-size': 10,
+              'font-family': 'Inter Variable, system-ui, sans-serif',
+              'text-wrap': 'wrap',
+              'text-max-width': '110px',
+              'text-valign': 'bottom',
+              'text-margin-y': 4,
+              width: (ele: cytoscape.NodeSingular) => (ele.data('tier') === 'full' ? 26 : 18),
+              height: (ele: cytoscape.NodeSingular) => (ele.data('tier') === 'full' ? 26 : 18),
+            },
+          },
+          {
+            selector: 'edge[kind="wikilink"]',
+            style: { 'line-color': p.wikilink, width: 1, 'curve-style': 'haystack', opacity: 0.8 },
+          },
+          {
+            selector: 'edge[kind="study-order"]',
+            style: {
+              'line-color': p.study, width: 2.5, 'curve-style': 'bezier',
+              'target-arrow-color': p.study, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.9,
+            },
+          },
+          { selector: 'node:active', style: { 'overlay-opacity': 0.1 } },
+        ];
+      }
+
+      void (async () => {
+        const cyto = (await import('cytoscape')).default;
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const cy: cytoscape.Core = cyto({
+          container: host,
+          elements: {
+            nodes: graph.nodes.map((n) => ({ data: n })),
+            edges: graph.edges.map((e, i) => ({ data: { id: `e${i}`, ...e } })),
+          },
+          style: buildStyle(theme()),
+          layout: { name: 'cose', animate: !reduce, padding: 30, nodeRepulsion: () => 9000, idealEdgeLength: () => 90 },
+          minZoom: 0.2,
+          maxZoom: 2.5,
+          wheelSensitivity: 0.2,
+        });
+
+        cy.on('tap', 'node', (evt) => {
+          const url = evt.target.data('url') as string | undefined;
+          if (url) location.href = url;
+        });
+
+        // Expose the instance for e2e (read-only graph of public content) so the
+        // canvas node-tap interaction can be driven at a real rendered position.
+        (window as unknown as { __cy?: cytoscape.Core }).__cy = cy;
+
+        // Recolor when the global theme toggles.
+        new MutationObserver(() => cy.style(buildStyle(theme())))
+          .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      })();
+    }
+  </script>
+</Base>

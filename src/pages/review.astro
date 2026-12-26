@@ -1,0 +1,174 @@
+---
+import Base from '../layouts/Base.astro';
+import cardsData from '../generated/cards.json';
+
+// Card definitions are built from the vault at build time; review *state* is
+// client-side (IndexedDB). An empty deck is the expected initial state until
+// you author cards in Obsidian (see the empty-state below).
+const cards = cardsData.cards ?? [];
+const isEmpty = cards.length === 0;
+// Escape `<` so card text can never break out of the JSON <script> tag.
+const deckJson = JSON.stringify(cards).replace(/</g, '\\u003c');
+---
+
+<Base title="Review">
+  <article class="prose review">
+    <h1 class="page-title">Review</h1>
+
+    <script type="application/json" id="deck-data" is:inline set:html={deckJson} />
+
+    {isEmpty ? (
+      <section class="review-empty" aria-label="No flashcards yet">
+        <p class="review-empty-lead">No flashcards yet — your deck is built from the vault.</p>
+        <p>Cards are never auto-generated (an exam-prep integrity rule): you author them while you study, in Obsidian, two ways. They appear here on the next build.</p>
+        <div class="review-how">
+          <div class="review-how-card">
+            <p class="review-how-title">Cloze — highlight a fact</p>
+            <p>Wrap the thing to recall in <code>==highlight==</code> marks:</p>
+            <pre><code>PIM requires ==Entra ID P2== licensing.</code></pre>
+            <p class="review-how-note">→ a card that blanks the highlight: “PIM requires […] licensing.”</p>
+          </div>
+          <div class="review-how-card">
+            <p class="review-how-title">Q/A — write a card callout</p>
+            <p>Add a <code>&gt; [!card]</code> callout (question on the first line, answer below):</p>
+            <pre><code>&gt; [!card] What licence does PIM require?
+&gt; Microsoft Entra ID P2 (or Entra ID Governance).</code></pre>
+            <p class="review-how-note">→ a question/answer card.</p>
+          </div>
+        </div>
+        <p class="review-empty-foot">The Cheat Sheet and Appendix tiers are the natural home for these — dense, last-mile recall. <span class="review-empty-caveat">(Highlights inside table cells aren’t turned into cards yet — use a bulleted fact or a <code>[!card]</code> callout for table content.)</span> While you build your deck, try the <a href="/practice/">Practice Exam</a> for scenario-based questions — no cards required.</p>
+      </section>
+    ) : (
+      <section class="review-deck" data-total={cards.length}>
+        <p id="review-status" class="review-status" aria-live="polite">Loading deck…</p>
+
+        <div id="review-card" class="review-card" hidden>
+          <p class="review-card-meta"><span id="rc-tier" class="tier-badge"></span> <a id="rc-source" class="review-card-source" href="#"></a></p>
+          <div id="rc-front" class="review-card-body" aria-live="polite"></div>
+          <div id="rc-back" class="review-card-body review-card-back" hidden></div>
+
+          <div class="review-actions">
+            <button id="rc-show" class="btn-ghost rc-show">Show answer <kbd>Space</kbd></button>
+            <div id="rc-grades" class="review-grades" hidden>
+              <button class="btn-grade" data-grade="1">Again <kbd>1</kbd></button>
+              <button class="btn-grade" data-grade="2">Hard <kbd>2</kbd></button>
+              <button class="btn-grade" data-grade="3">Good <kbd>3</kbd></button>
+              <button class="btn-grade" data-grade="4">Easy <kbd>4</kbd></button>
+            </div>
+          </div>
+        </div>
+
+        <div id="review-done" class="review-done" hidden>
+          <p class="review-done-lead">Caught up.</p>
+          <p id="review-done-detail" class="review-done-detail"></p>
+          <p><a href="/cheat/">Back to the Cheat Sheet →</a></p>
+        </div>
+      </section>
+    )}
+  </article>
+
+  <script>
+    import { Rating, type Grade } from 'ts-fsrs';
+    import { dueQueue, rateCard, type DeckCard } from '../lib/srs';
+
+    const root = document.querySelector<HTMLElement>('.review-deck');
+    const dataEl = document.getElementById('deck-data');
+    if (root && dataEl) {
+      const deck = JSON.parse(dataEl.textContent || '[]') as DeckCard[];
+
+      const statusEl = document.getElementById('review-status')!;
+      const cardEl = document.getElementById('review-card')!;
+      const doneEl = document.getElementById('review-done')!;
+      const doneDetail = document.getElementById('review-done-detail')!;
+      const frontEl = document.getElementById('rc-front')!;
+      const backEl = document.getElementById('rc-back')!;
+      const tierEl = document.getElementById('rc-tier')!;
+      const sourceEl = document.getElementById('rc-source') as HTMLAnchorElement;
+      const showBtn = document.getElementById('rc-show')!;
+      const gradesEl = document.getElementById('rc-grades')!;
+
+      let queue: DeckCard[] = [];
+      let idx = 0;
+      let reviewed = 0;
+      let flipped = false;
+
+      function render() {
+        const card = queue[idx];
+        if (!card) {
+          cardEl.hidden = true;
+          statusEl.hidden = true;
+          doneDetail.textContent = reviewed === 0
+            ? 'Nothing is due right now. Come back later, or add more cards.'
+            : `Reviewed ${reviewed} card${reviewed === 1 ? '' : 's'} this session. Nothing else is due.`;
+          doneEl.hidden = false;
+          return;
+        }
+        statusEl.textContent = `${idx + 1} of ${queue.length} due`;
+        tierEl.textContent = card.tier;
+        tierEl.setAttribute('data-tier', card.tier);
+        sourceEl.textContent = card.noteLabel;
+        sourceEl.href = card.noteUrl;
+        frontEl.innerHTML = '';
+        backEl.innerHTML = '';
+        if (card.type === 'cloze') {
+          frontEl.textContent = card.text ?? '';
+          backEl.textContent = card.cloze ?? '';
+        } else {
+          frontEl.textContent = card.question ?? '';
+          backEl.textContent = card.answer ?? '';
+        }
+        flipped = false;
+        backEl.hidden = true;
+        gradesEl.hidden = true;
+        showBtn.hidden = false;
+        cardEl.hidden = false;
+      }
+
+      function flip() {
+        if (flipped || !queue[idx]) return;
+        flipped = true;
+        backEl.hidden = false;
+        showBtn.hidden = true;
+        gradesEl.hidden = false;
+      }
+
+      async function grade(g: Grade) {
+        const card = queue[idx];
+        if (!card || !flipped) return;
+        await rateCard(card.id, g);
+        reviewed++;
+        idx++;
+        render();
+      }
+
+      showBtn.addEventListener('click', flip);
+      gradesEl.querySelectorAll<HTMLButtonElement>('.btn-grade').forEach((b) => {
+        b.addEventListener('click', () => {
+          const g = Number(b.dataset.grade) as Grade;
+          void grade(g);
+        });
+      });
+      window.addEventListener('keydown', (e) => {
+        if (e.key === ' ' && !flipped) { e.preventDefault(); flip(); return; }
+        if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
+          e.preventDefault();
+          void grade(Number(e.key) as Grade);
+        }
+      });
+
+      void (async () => {
+        queue = await dueQueue(deck);
+        if (queue.length === 0) {
+          statusEl.hidden = true;
+          doneDetail.textContent = 'Nothing is due right now. Come back later, or add more cards.';
+          doneEl.hidden = false;
+        } else {
+          render();
+        }
+      })();
+
+      // Reference the enum so the import is retained and grades map to FSRS.
+      void Rating.Good;
+    }
+  </script>
+</Base>
